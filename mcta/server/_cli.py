@@ -9,7 +9,7 @@
     mt.server -N               不启用 token（需输入 yes 确认）
     mt.server -o [PATH]        输出日志文件（默认不写，同名文件覆盖）
     mt.server -R user@host:22  通过 SSH/SFTP 浏览远程服务器（用户/端口可省，默认本机用户名/22）
-    mt.server -R host -P 9069  远端 mt.server 监听 TCP 9069，经 ssh -L 转回本地 -p（强制 token）
+    mt.server -R host -P 9069  远端 mt.server 监听 TCP 9069，经 ssh -L 转回本地 -p（默认 token，可加 -N 关闭）
     mt.server -R host -c       远端 mt.server 只开 Unix socket，经 ssh -L 转回本地 -p（token 可选）
                                路径用 -u/--u-path 指定，默认 ~/.config/mcta/sock/mcta.sock
     mt.server -S               停止后台服务：默认停 9068 端口与全部 -c Unix socket 服务
@@ -635,7 +635,8 @@ def _start_forward_background(conf, port, log=None, no_hup=False):
     print("McTa 远程转发服务已在后台启动")
     print("  地址    " + info["url"])
     print("  远端    " + info["display"])
-    print("  模式    %s" % ("TCP 端口转发（强制 token）" if conf["mode"] == "tcp"
+    print("  模式    %s" % ("TCP 端口转发（token %s）" % ("关闭" if conf.get("no_token") else "启用")
+                            if conf["mode"] == "tcp"
                             else "Unix socket 转发（token %s）"
                             % ("关闭" if conf.get("no_token") else "远端生成")))
     if conf["mode"] == "tcp":
@@ -849,7 +850,8 @@ def _serve_forward(port):
     print("McTa 远程转发服务", file=out, flush=True)
     print("  地址    " + channel.url, file=out, flush=True)
     print("  远端    %s" % spec["display"], file=out, flush=True)
-    print("  模式    %s" % ("TCP 端口转发（强制 token）" if conf["mode"] == "tcp"
+    print("  模式    %s" % ("TCP 端口转发（token %s）" % ("关闭" if conf.get("no_token") else "启用")
+                            if conf["mode"] == "tcp"
                             else "Unix socket 转发（token %s）"
                             % ("关闭" if conf.get("no_token") else "远端生成")),
           file=out, flush=True)
@@ -1345,7 +1347,7 @@ def main(argv=None):
     parser.add_argument("-i", "--ident", default=None, metavar="KEY",
                         help="配合 -R：指定 SSH 私钥文件；默认使用 ssh-agent 与 ~/.ssh 下的密钥")
     parser.add_argument("-P", "--rmt-port", type=int, default=None, metavar="PORT",
-                        help="配合 -R：远端端口，转回本地 -p；远端只监听回环地址，强制启用 token")
+                        help="配合 -R：远端端口，转回本地 -p；远端只监听回环地址，默认启用 token")
     parser.add_argument("-D", "--dept", nargs="*", default=None,
                         metavar=("", ""),
                         help="配合 -R：共享本机网络给远端；可跟 （远端、本地），默认 %d" % DEFAULT_SOCKS_PORT)
@@ -1451,10 +1453,6 @@ def main(argv=None):
         except OSError:
             pass
     no_token = args.no_token or os.environ.get(NO_TOKEN_ENV) == "1"
-    if forward_mode == "tcp" and no_token:
-        print("ERROR: -R -P 模式必须启用 token（远端 TCP 端口可能被他人访问）；请去掉 -N。",
-              file=sys.stderr)
-        return 2
     if not args.ssh and use_socket and port_explicit:
         if args.stop:
             print("ERROR: -S 不能同时指定 -p 与 -c/--u-path；"
@@ -1552,6 +1550,12 @@ def main(argv=None):
         _CONF["socks_ports"] = socks_ports
 
     if forward_mode:
+        # -R -c / -R -P 都直接在函数内返回，不会走到后面的危险选项确认。
+        # -N 关闭鉴权的风险与本地模式相同，这里统一确认一次（-Y 可跳过）。
+        if (no_token and os.environ.get(SKIP_CONFIRM_ENV) != "1"
+                and not args.yes):
+            if not _confirm_risk("已启用 -N（不校验 token）：任何能访问该端口的人都能读写文件并执行命令。"):
+                return 3
         remote_socket = None
         if forward_mode == "unix":
             remote_socket = _socket_spec(args.u_path,
@@ -1575,7 +1579,7 @@ def main(argv=None):
                 "socket_path": remote_socket,
                 "directory": remote_fs.root,
                 "home": remote_fs.remote_home(),
-                "no_token": bool(forward_mode == "unix" and no_token),
+                "no_token": bool(no_token),
                 "socks_ports": list(socks_ports) if socks_ports else [],
             }
             info = remote_fs.detect_remote_server()
@@ -1603,7 +1607,7 @@ def main(argv=None):
             remote_port=args.rmt_port,
             socket_path=remote_socket,
             directory=remote_fs.root, password=ssh_password,
-            no_token=bool(forward_mode == "unix" and no_token),
+            no_token=bool(no_token),
             home=remote_fs.remote_home())
         if not channel.start():
             print("ERROR: %s" % channel.error, file=sys.stderr)
@@ -1632,7 +1636,8 @@ def main(argv=None):
         print("McTa 远程转发服务", file=out, flush=True)
         print("  地址    " + channel.url, file=out, flush=True)
         print("  远端    %s" % spec["display"], file=out, flush=True)
-        print("  模式    %s" % ("TCP 端口转发（强制 token）" if forward_mode == "tcp"
+        print("  模式    %s" % ("TCP 端口转发（token %s）" % ("关闭" if no_token else "启用")
+                                if forward_mode == "tcp"
                                 else "Unix socket 转发（token %s）" % ("关闭" if no_token else "远端生成")),
               file=out, flush=True)
         if forward_mode == "tcp":

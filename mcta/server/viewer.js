@@ -430,9 +430,9 @@ function molLineOccluders(v, host, off) {
   const items = [];
   const dirs = molOccluderDirs(v);
   const front = dirs ? dirs.front : { x: 0, y: 0, z: 1 };
-  function addItem(center, radius, sa, sb, ca, cb, fa, fb) {
+  function addItem(center, radius, sa, sb, ca, cb, fa, fb, key) {
     items.push({ center: center, radius: radius, sa: sa, sb: sb,
-                 ca: ca, cb: cb, fa: fa, fb: fb });
+                 ca: ca, cb: cb, fa: fa, fb: fb, key: key });
   }
   // 可见原子：按当前显示位置与显示半径遮挡；已删除/隐藏的原子不遮挡。
   if (molAtomsVisible) {
@@ -470,7 +470,7 @@ function molLineOccluders(v, host, off) {
       const fa = molProjectClip(v, fpa), fb = molProjectClip(v, fpb);
       if (!fa || !fb) return;
       const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 };
-      addItem(mid, radius, sa, sb, ca, cb, fa, fb);
+      addItem(mid, radius, sa, sb, ca, cb, fa, fb, molBondKey(bond));
     });
   }
   if (!items.length) return [];
@@ -498,7 +498,7 @@ function molLineOccluders(v, host, off) {
     }
     if (!(r > 0)) r = 2;
     return { ax: it.sa.x, ay: it.sa.y, bx: it.sb.x, by: it.sb.y,
-             r: Math.min(r + 1, 80),
+             r: Math.min(r + 1, 80), key: it.key,
              ca: it.ca, cb: it.cb, fa: it.fa, fb: it.fb };
   });
 }
@@ -566,11 +566,12 @@ function molOcclusionGrid(occluders) {
     }
   });
   return {
-    hit: function (x, y, depth, pad) {
+    hit: function (x, y, depth, pad, skipKey) {
       const list = grid[Math.floor(x / CELL) + "," + Math.floor(y / CELL)] || [];
       const extra = pad || 0;
       for (let i = 0; i < list.length; i++) {
         const o = list[i];
+        if (skipKey && o.key === skipKey) continue;
         const vx = o.bx - o.ax, vy = o.by - o.ay;
         const len2 = vx * vx + vy * vy;
         let u = 0;
@@ -595,9 +596,10 @@ function molOcclusionGrid(occluders) {
     },
     // 线段进入/离开遮挡体投影的参数断点，并在每个投影区间内部补采样点。
     // 平行线擦过球体时，前后关系可能只在区间中间反转；仅采端点仍会漏判。
-    breaks: function (ax, ay, bx, by, pad) {
+    breaks: function (ax, ay, bx, by, pad, skipKey) {
       const ts = [];
       occluders.forEach(function (o) {
+        if (skipKey && o.key === skipKey) return;
         const roots = [];
         molOccluderBreakTs(o, ax, ay, bx, by, pad).forEach(function (t) {
           if (t > 0 && t < 1) roots.push(t);
@@ -686,7 +688,7 @@ function molDrawLineOverlay() {
   if (!ctx) return;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
-  const lines = (MC.cellLines || []).concat(MC.measureLines || []);
+  const lines = (MC.cellLines || []).concat(MC.measureLines || [], MC.bondHighlightLines || []);
   if (!lines.length) return;
   const off = molFitCanvasOffset(v, host);
   const grid = molOcclusionGrid(molLineOccluders(v, host, off));
@@ -705,7 +707,7 @@ function molDrawLineOverlay() {
     ctx.lineWidth = molLineStrokeWidth(line.radius);
     // 遮挡体投影边界作为参数断点强制采样，避免平行线擦边时漏判。
     const pad = ctx.lineWidth / 2 + 1;
-    const splits = grid.breaks(a.x, a.y, b.x, b.y, pad);
+    const splits = grid.breaks(a.x, a.y, b.x, b.y, pad, line.key);
     ctx.strokeStyle = line.color || "#0000FF";
     const pattern = (line.pattern && line.pattern.length >= 2)
       ? line.pattern : [line.dashLength || 0.35, line.gapLength || 0.15];
@@ -737,7 +739,7 @@ function molDrawLineOverlay() {
         const y = a.y + (b.y - a.y) * t;
         const depth = molClipDepth(ca, cb, t);
         // 把线宽的一半也算进遮挡判定， round 线帽边缘不会压到前方原子/键上。
-        if (grid.hit(x, y, depth, pad)) flush();
+        if (grid.hit(x, y, depth, pad, line.key)) flush();
         else run.push({ x: x, y: y });
       }
       flush();
@@ -2463,6 +2465,7 @@ function molBuildPeriodicTable() {
 function molOpenAddPanel(ev) {
   const reason = molAtomEditBlockReason(true);
   if (reason) { toast(reason, true); return; }
+  molCancelPendingAdd();
   if (!MC.cell) { toast(tx("需要晶格信息才能按分数坐标新增原子"), true); return; }
   molBuildPeriodicTable();
   molHidePeriodicPanel();
@@ -3481,6 +3484,292 @@ function molAddAtomToModel(symbol, frac, record) {
   molMarkViewDirty();
   return true;
 }
+
+// —— 基于已有原子继续构建：按键添原子 / 补氢 / 碳环 ——
+function molVecUnit(v) {
+  const x = Number(v && v.x) || 0, y = Number(v && v.y) || 0, z = Number(v && v.z) || 0;
+  const n = Math.sqrt(x * x + y * y + z * z);
+  if (!(n > 1e-9)) return { x: 1, y: 0, z: 0 };
+  return { x: x / n, y: y / n, z: z / n };
+}
+function molVecCross(a, b) {
+  return { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x };
+}
+function molPerpPair(dir) {
+  const d = molVecUnit(dir);
+  const ref = Math.abs(d.z) < 0.9 ? { x: 0, y: 0, z: 1 } : { x: 1, y: 0, z: 0 };
+  const u = molVecUnit(molVecCross(ref, d));
+  return [u, molVecCross(d, u)];
+}
+function molBaseAtom(index) {
+  const base = MC.sourceFrames && MC.sourceFrames[0];
+  return base && Number.isInteger(index) && base[index] ? base[index] : null;
+}
+// 当前显示的元素：元素替换后以替换值为准，否则取 3Dmol 原子（已同步替换），最后回退源帧。
+function molDisplayedElemAt(index) {
+  const change = MC.atomElementChanges && MC.atomElementChanges[molSelKey(0, index)];
+  if (change) return molResolveElement(change) || String(change).trim();
+  const cur = molCurrentAtom({ model: 0, index: index });
+  if (cur) return molElemSymbol(cur);
+  return molElemSymbol(molBaseAtom(index));
+}
+function molAtomDisplayPoint(index) {
+  const a = molBaseAtom(index);
+  return a ? molAtomDisplayPos(a) : null;
+}
+function molBondDirections(index) {
+  const a = molBaseAtom(index);
+  const p = molAtomDisplayPoint(index);
+  if (!a || !p) return [];
+  const dirs = [];
+  (a.bonds || []).forEach(function (j) {
+    // 已删除（隐藏）的邻居不再占用方向，价态计算只按当前显示的原子。
+    if (MC.atomDeleted[molSelKey(0, j)]) return;
+    const b = molCurrentAtom({ model: 0, index: j });
+    if (!b || !molAtomVisible(b)) return;
+    dirs.push(molVecUnit(molVecSub(molAtomDisplayPos(b), p)));
+  });
+  return dirs;
+}
+// 空闲方向：远离已有键方向的合力；没有键时固定沿 +X。
+function molFreeDirection(index) {
+  const dirs = molBondDirections(index);
+  let x = 0, y = 0, z = 0;
+  dirs.forEach(function (d) { x += d.x; y += d.y; z += d.z; });
+  const n = Math.sqrt(x * x + y * y + z * z);
+  if (!(n > 1e-6)) return { x: 1, y: 0, z: 0 };
+  return molVecUnit({ x: -x / n, y: -y / n, z: -z / n });
+}
+function molCovalentRadius(elem) {
+  return MOL_ATOM_RADII[molElemKey(elem)] || 0.9;
+}
+// 斐波那契球面撒点：逐个挑与已有键、已放氢夹角最大的方向。
+function molSpreadDirections(existing, count) {
+  const total = Math.max(64, count * 16);
+  const cand = [], golden = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < total; i++) {
+    const y = 1 - (i + 0.5) * 2 / total;
+    const r = Math.sqrt(Math.max(0, 1 - y * y));
+    const th = golden * i;
+    cand.push({ x: Math.cos(th) * r, y: y, z: Math.sin(th) * r });
+  }
+  const used = (existing || []).slice(), out = [];
+  for (let k = 0; k < count; k++) {
+    let best = null, bestScore = -Infinity;
+    cand.forEach(function (c) {
+      let score = 2;
+      used.forEach(function (d) { score = Math.min(score, -(c.x * d.x + c.y * d.y + c.z * d.z)); });
+      if (score > bestScore) { bestScore = score; best = c; }
+    });
+    if (!best) break;
+    out.push(best); used.push(best);
+  }
+  return out;
+}
+// 一条键在页面上的显示键级（逐键覆盖 + 全局键级设定都算在内）。
+function molDisplayedOrderAt(index) {
+  let used = 0;
+  molEachBond(function (bond, low, high) {
+    if (bond.model !== 0 || (bond.a !== index && bond.b !== index)) return;
+    // 只统计两端仍显示的键：删除（隐藏）的邻居不再占用价态。
+    if (MC.atomDeleted[molSelKey(bond.model, bond.a)] ||
+        MC.atomDeleted[molSelKey(bond.model, bond.b)]) return;
+    const st = MC.bondStyles[molBondKey(bond)];
+    const n = molClampBondOrder(molBondOrderValue(st, bond, low, high));
+    used += (n === null || !isFinite(n)) ? 1 : n;
+  });
+  return used;
+}
+// 按中心原子剩余价态和新元素典型价态推断新键的键级。
+function molSuggestedBondOrder(index, elem) {
+  const a = molBaseAtom(index);
+  if (!a) return 1;
+  const left = molElementValence(molDisplayedElemAt(index)) - molDisplayedOrderAt(index);
+  const right = molElementValence(elem);
+  const value = molClampBondOrder(Math.min(left, right));
+  return value !== null && value >= 0.5 ? value : null;
+}
+// 新增原子不能与现有原子（含超胞镜像）或彼此重叠/过近。阈值取 covalent 半径和的 72%。
+function molSpecsTooClose(specs) {
+  const limit = 0.72;
+  const existing = (molAllCurrentAtoms() || []).filter(molAtomVisible).map(function (a) {
+    return { pos: molAtomDisplayPos(a), radius: molCovalentRadius(molElemSymbol(a)) };
+  });
+  for (let i = 0; i < specs.length; i++) {
+    const si = specs[i], sym = molResolveElement(si.elem) || String(si.elem || "").trim();
+    const ri = molCovalentRadius(sym);
+    for (let j = 0; j < existing.length; j++) {
+      const e = existing[j];
+      if (!e.pos || !isFinite(e.radius)) continue;
+      if (molVecLen(molVecSub(si.pos, e.pos)) < limit * (ri + e.radius)) return true;
+    }
+    for (let j = 0; j < i; j++) {
+      const sj = specs[j], rj = molCovalentRadius(molResolveElement(sj.elem) || sj.elem);
+      if (molVecLen(molVecSub(si.pos, sj.pos)) < limit * (ri + rj)) return true;
+    }
+  }
+  return false;
+}
+// 上一次批量新增是否因原子过近被拦截；调用方据此避免用笼统的失败提示覆盖具体提醒。
+let molLastAddClashed = false;
+// 批量插入原子。specs: [{elem, pos, bonds:[ref名], order, ref}]；
+// anchors: {ref名: 当前原胞下标}；extraBonds: [[refA, refB, order]]。
+// 所有引用名在每次插入后自动跟随序号偏移，因此建环不需要手工重算下标。
+function molAddBuiltAtoms(specs, anchors, extraBonds) {
+  molLastAddClashed = false;
+  const reason = molAtomEditBlockReason(true);
+  if (reason) { toast(reason, true); return 0; }
+  const base = MC.sourceFrames && MC.sourceFrames[0];
+  if (!base || !MC.cell || !MC.viewer || !(specs || []).length) return 0;
+  if (molSpecsTooClose(specs)) {
+    molLastAddClashed = true;
+    toast(tx("新原子与其他原子重叠或距离过近，已取消添加"), true);
+    return 0;
+  }
+  const refs = Object.assign({}, anchors || {});
+  const added = [];
+  const shiftRefs = function (ins) {
+    Object.keys(refs).forEach(function (k) { if (refs[k] >= ins) refs[k]++; });
+  };
+  specs.forEach(function (spec) {
+    const sym = molResolveElement(spec.elem) || String(spec.elem || "").trim();
+    if (!sym) return;
+    const ins = molInsertIndexForElement(base, sym);
+    molShiftIndicesAfterInsert(ins);
+    shiftRefs(ins);
+    const frac = molCartToFrac(spec.pos, MC.cell) || [0, 0, 0];
+    const order = spec.order === undefined ? 1 : spec.order;
+    const atom = { index: ins, serial: ins, elem: sym, atom: sym,
+                   x: spec.pos.x, y: spec.pos.y, z: spec.pos.z,
+                   bonds: [], bondOrder: [], style: {} };
+    base.splice(ins, 0, atom);
+    (spec.bonds || []).forEach(function (ref) {
+      const j = refs[ref];
+      if (!Number.isInteger(j) || j < 0 || j >= base.length || j === ins) return;
+      if (atom.bonds.indexOf(j) < 0) { atom.bonds.push(j); atom.bondOrder.push(order); }
+      const other = base[j];
+      if (!Array.isArray(other.bonds)) other.bonds = [];
+      if (!Array.isArray(other.bondOrder)) other.bondOrder = [];
+      if (other.bonds.indexOf(ins) < 0) { other.bonds.push(ins); other.bondOrder.push(order); }
+    });
+    if (spec.ref) refs[spec.ref] = ins;
+    MC.atomAdditions.push({ model: 0, index: ins, elem: sym,
+                            fx: frac[0], fy: frac[1], fz: frac[2], coord: "frac" });
+    added.push({ model: 0, index: ins, elem: sym, fx: frac[0], fy: frac[1], fz: frac[2] });
+  });
+  (extraBonds || []).forEach(function (eb) {
+    const ai = refs[eb[0]], bi = refs[eb[1]];
+    if (!Number.isInteger(ai) || !Number.isInteger(bi) || ai === bi ||
+        ai >= base.length || bi >= base.length) return;
+    const a = base[ai], b = base[bi], order = eb[2] === undefined ? 1 : eb[2];
+    if (a.bonds.indexOf(bi) < 0) { a.bonds.push(bi); a.bondOrder.push(order); }
+    if (b.bonds.indexOf(ai) < 0) { b.bonds.push(ai); b.bondOrder.push(order); }
+  });
+  if (!added.length) return 0;
+  base.forEach(function (a, i) { a.index = i; a.serial = i; });
+  molPushAtomHistory({ type: "add", atoms: added });
+  molApplySupercellModel();
+  if (MC.selectMode && (MC.selectedAtoms || []).length) molRedrawSelection();
+  if (MC.atomPanelSel) molFillAtomPanel(true);
+  MC.viewer.render();
+  molMarkViewDirty();
+  return added.length;
+}
+// 加一条键并接上元素输入框指定的原子；indices 由点击落点提供，缺省用当前选中原子。
+function molAddBondedElement(indices) {
+  const reason = molAtomEditBlockReason(true);
+  if (reason) { toast(reason, true); return false; }
+  const input = $("molAddElem");
+  const sym = input ? molResolveElement(input.value) : null;
+  if (!sym) { toast(tx("元素名或符号无效"), true); return false; }
+  const list = Array.isArray(indices)
+    ? indices.filter(function (i) { return Number.isInteger(i); }).map(function (i) { return { index: i }; })
+    : molAtomPanelSelections();
+  const anchors = {}, specs = [];
+  let n = 0, full = 0;
+  list.forEach(function (sel) {
+    const idx = sel && sel.index;
+    const a = molBaseAtom(idx);
+    const p = molAtomDisplayPoint(idx);
+    if (!a || !p) return;
+    // 元素、价态都以当前显示的原子为准（元素替换、删除邻居都已生效）。
+    const shownElem = molDisplayedElemAt(idx);
+    const ref = "a" + n;
+    anchors[ref] = idx;
+    if (sym === "H") {
+      // 氢按剩余价态一次补满；其他元素仍只加一个。
+      const remain = Math.min(4, Math.round(molElementValence(shownElem) - molDisplayedOrderAt(idx)));
+      if (!(remain > 0)) { full++; return; }
+      const dist = molCovalentRadius(shownElem) + molCovalentRadius("H") + 0.02;
+      molSpreadDirections(molBondDirections(idx), remain).forEach(function (dir, k) {
+        specs.push({ elem: "H", ref: "h" + n + "_" + k, bonds: [ref], order: 1,
+                     pos: { x: p.x + dir.x * dist, y: p.y + dir.y * dist, z: p.z + dir.z * dist } });
+      });
+      n++;
+      return;
+    }
+    const order = molSuggestedBondOrder(idx, sym);
+    if (order === null) { full++; return; }
+    const dir = molFreeDirection(idx);
+    const baseDist = molCovalentRadius(shownElem) + molCovalentRadius(sym) + 0.02;
+    const dist = baseDist * (order >= 3 ? 0.88 : (order === 2 ? 0.94 : 1));
+    specs.push({ elem: sym, ref: "n" + n, bonds: [ref], order: order,
+                 pos: { x: p.x + dir.x * dist, y: p.y + dir.y * dist, z: p.z + dir.z * dist } });
+    n++;
+  });
+  if (!specs.length) {
+    toast(tx(full ? "所选原子的剩余价键不足，未添加原子" : "请先选择原子"), true, $("molAddBonded"));
+    return false;
+  }
+  if (!molAddBuiltAtoms(specs, anchors)) {
+    if (!molLastAddClashed) toast(tx("新增原子失败"), true);
+    return false;
+  }
+  toast(tx("已按键添加原子") + " " + sym + " (" + tx("键级") + " " + specs[0].order + ")", false, $("molAddBonded"));
+  molHideAddPanel();
+  return true;
+}
+// 接一个碳环（4–8 元）：有锚点时挂在锚点上，否则按 opts.center 或晶胞中心新建。
+function molAddCarbonRing(size, opts) {
+  const reason = molAtomEditBlockReason(true);
+  if (reason) { toast(reason, true); return false; }
+  const n = Math.min(8, Math.max(4, Math.round(Number(size) || 6)));
+  const sels = molAtomPanelSelections();
+  const selected = sels.length ? sels[0] : null;
+  const anchorIndex = opts && opts.anchorIndex !== undefined
+    ? opts.anchorIndex : (selected && selected.index);
+  const L = 1.54, R = L / (2 * Math.sin(Math.PI / n));
+  const p = Number.isInteger(anchorIndex) ? molAtomDisplayPoint(anchorIndex) : null;
+  const dir = p ? molFreeDirection(anchorIndex) : { x: 0, y: 0, z: 1 };
+  let center = opts && opts.center;
+  if (!center) {
+    center = p
+      ? { x: p.x + dir.x * (L + R), y: p.y + dir.y * (L + R), z: p.z + dir.z * (L + R) }
+      : molFracToCart([0.5, 0.5, 0.5], MC.cell);
+  }
+  if (!center) { toast(tx("新增原子失败"), true); return false; }
+  // 环平面包含 dir：首原子位于 center - dir*R，正好朝向锚点原子。
+  const perp = molPerpPair(dir)[0];
+  const anchors = {}, specs = [], extraBonds = [];
+  if (p) anchors.anchor = anchorIndex;
+  for (let k = 0; k < n; k++) {
+    const th = Math.PI + 2 * Math.PI * k / n;
+    const ref = "c" + k;
+    const bonds = k ? ["c" + (k - 1)] : (p ? ["anchor"] : []);
+    specs.push({ elem: "C", ref: ref, bonds: bonds, order: 1,
+                 pos: { x: center.x + R * (Math.cos(th) * dir.x + Math.sin(th) * perp.x),
+                        y: center.y + R * (Math.cos(th) * dir.y + Math.sin(th) * perp.y),
+                        z: center.z + R * (Math.cos(th) * dir.z + Math.sin(th) * perp.z) } });
+  }
+  extraBonds.push(["c" + (n - 1), "c0", 1]);
+  if (!molAddBuiltAtoms(specs, anchors, extraBonds)) {
+    if (!molLastAddClashed) toast(tx("新增原子失败"), true);
+    return false;
+  }
+  toast(tx("已添加碳环") + " (" + n + ")", false, $("molAddRingBtn"));
+  molHideAddPanel();
+  return true;
+}
 function molSelectionBox(host, d, ev) {
   let box = host.querySelector(".mol-sel-box");
   if (!box) {
@@ -3507,6 +3796,31 @@ function molBoxSelect(d, ev, opts) {
   if (!MC.viewer || !MC.viewer.modelToScreen) return;
   const x0 = Math.min(d.x, ev.pageX), x1 = Math.max(d.x, ev.pageX);
   const y0 = Math.min(d.y, ev.pageY), y1 = Math.max(d.y, ev.pageY);
+  // Ctrl/⌘+Shift 框选键：按当前投影中键的中点判定；隐藏（键级 0）键不参与。
+  if (opts && opts.kind === "bond") {
+    const v = MC.viewer;
+    const host = $("molCanvas");
+    molRefreshViewMatrices(v);
+    const off = molFitCanvasOffset(v, host);
+    const picked = [];
+    molEachBond(function (bond, low, high) {
+      if (!molAtomVisible(low) || !molAtomVisible(high)) return;
+      const st = MC.bondStyles[molBondKey(bond)];
+      if (molBondOrderValue(st, bond, low, high) === 0) return;
+      const a = molAtomDisplayPos(low), b = molAtomDisplayPos(high);
+      if (!a || !b) return;
+      const sa = molLocalScreen(v, host, a, off), sb = molLocalScreen(v, host, b, off);
+      if (!sa || !sb) return;
+      const mx = (sa.x + sb.x) / 2 + off.x, my = (sa.y + sb.y) / 2 + off.y;
+      if (mx >= x0 && mx <= x1 && my >= y0 && my <= y1)
+        picked.push({ model: bond.model, a: bond.a, b: bond.b });
+    });
+    MC.pickBonds = picked;
+    MC.pickAtoms = [];
+    molDrawMeasure();
+    molMarkViewDirty();
+    return;
+  }
   const atoms = molAllCurrentAtoms().filter(molAtomVisible);
   if (!atoms.length) return;
   let pts = [];
@@ -3522,40 +3836,212 @@ function molBoxSelect(d, ev, opts) {
   MC.selectedAtoms = picked;
   molAfterSelectionChange(ev, opts);
 }
-function molClickSelect(ev, opts) {
-  if (!MC.viewer) return;
-  let picked = null;
-  try {
-    const xy = MC.viewer.mouseXY(ev.pageX, ev.pageY);
-    const hits = MC.viewer.targetedObjects(xy.x, xy.y, MC.viewer.clickables || []) || [];
-    const target = molNearestTarget(hits, molResolveAtom);
-    if (target && target.obj) picked = target.obj;
-  } catch (err) { /* 拾取失败时用屏幕坐标兜底 */ }
-  // 多帧轨迹里命中对象偶尔未随 setFrame 更新；按当前帧原子的屏幕坐标补一次最近点拾取。
-  if (!picked && MC.viewer.modelToScreen) {
-    try {
-      const atoms = molAllCurrentAtoms().filter(molAtomVisible);
-      let pts = MC.viewer.modelToScreen(atoms);
-      if (pts && !Array.isArray(pts)) pts = [pts];
-      let best = null, bestD = 14 * 14;
-      atoms.forEach(function (a, i) {
-        const pt = pts[i];
-        if (!pt) return;
-        const d = (pt.x - ev.pageX) * (pt.x - ev.pageX) + (pt.y - ev.pageY) * (pt.y - ev.pageY);
-        if (d < bestD) { bestD = d; best = a; }
-      });
-      picked = best;
-    } catch (err) { /* 兜底失败按空白处理 */ }
+// 按屏幕坐标拾取原子；与选择模式共用同一套射线 + 屏幕最近点逻辑。
+// withDistance=true 时返回 {obj,distance}，供“原子 vs 键”比较命中优先级。
+// 点到“屏幕线段 + 半径”胶囊的命中信息：{inside, norm}。
+// inside 表示落在显示范围内；norm 是到轴线的归一化距离（0 轴心、1 边缘），用于同一格内比较前后。
+function molPointCapsule(px, py, ax, ay, bx, by, r) {
+  const vx = bx - ax, vy = by - ay;
+  const len2 = vx * vx + vy * vy;
+  let u = 0;
+  if (len2 > 1e-9) u = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / len2));
+  const dx = px - (ax + vx * u), dy = py - (ay + vy * u);
+  const d = Math.sqrt(dx * dx + dy * dy);
+  return { inside: d <= r, norm: r > 0 ? Math.min(1, d / r) : 1, d: d, u: u };
+}
+// 屏幕空间深度：越小越靠前。沿线段按 u 插值并用横截面鼓起量修正到前表面。
+function molCapsuleDepth(ca, cb, fa, fb, u, norm) {
+  const cc = molClipMix(ca, cb, u);
+  const fc = molClipMix(fa, fb, u);
+  if (!cc || !fc) return null;
+  const bulge = Math.sqrt(Math.max(0, 1 - norm * norm));
+  const s = molClipMix(cc, fc, bulge);
+  if (!s || !(Math.abs(s.w) > 1e-12)) return null;
+  const depth = s.z / s.w;
+  return isFinite(depth) ? depth : null;
+}
+// 按“显示出来的几何”拾取：原子只有点在可见球投影圆内才算命中，
+// 键只有点在可见键投影胶囊内才算命中；都不在则空白。重叠处取屏幕深度更靠前者。
+// 返回 { kind:'atom'|'bond', obj, depth, ev } 或 null。
+function molPickDisplayed(ev, kinds) {
+  const v = MC.viewer, host = $("molCanvas");
+  if (!v || !ev || typeof v.modelToScreen !== "function") return null;
+  molRefreshViewMatrices(v);
+  const off = molFitCanvasOffset(v, host);
+  const px = ev.pageX, py = ev.pageY;
+  const wantAtom = !kinds || kinds.indexOf("atom") >= 0;
+  const wantBond = !kinds || kinds.indexOf("bond") >= 0;
+  let best = null;
+  function take(kind, obj, hit, ca, cb, fa, fb) {
+    const depth = molCapsuleDepth(ca, cb, fa, fb, hit.u, hit.norm);
+    if (depth === null) return;
+    // norm 作为深度的次级排序：同深度时更靠近轴心者胜出。
+    const score = depth + hit.norm * 1e-5;
+    if (!best || score < best.score) best = { kind: kind, obj: obj, depth: depth, score: score };
   }
-  if (picked) {
-    const additive = opts && typeof opts.additive === "boolean"
-      ? opts.additive : !!(ev && (ev.ctrlKey || ev.metaKey));
+  if (wantAtom && molAtomsVisible !== false) {
+    (molAllCurrentAtoms() || []).forEach(function (atom) {
+      if (!molAtomVisible(atom)) return;
+      const style = atom && atom.style && atom.style.sphere;
+      if (style && style.hidden) return;
+      const p = molAtomDisplayPos(atom);
+      if (!p) return;
+      const s = molLocalScreen(v, host, p, off);
+      if (!s) return;
+      const r = molDisplayAtomRadius(atom, style);
+      const dirs = molOccluderDirs(v);
+      const front = dirs ? dirs.front : { x: 0, y: 0, z: 1 };
+      const fp = { x: p.x + front.x*r, y: p.y + front.y*r, z: p.z + front.z*r };
+      const ca = molProjectClip(v, p), fa = molProjectClip(v, fp);
+      if (!ca || !fa) return;
+      // 屏幕像素半径：把显示球半径投到屏幕右/上方向，取较大者；命中范围与看到的大小一致。
+      let rpx = 2;
+      try {
+        const right = dirs ? dirs.right : { x: 1, y: 0, z: 0 };
+        const up = dirs ? dirs.up : { x: 0, y: 1, z: 0 };
+        [right, up].forEach(function (d) {
+          const q = v.modelToScreen({ x: p.x + d.x*r, y: p.y + d.y*r, z: p.z + d.z*r });
+          if (q) rpx = Math.max(rpx, Math.sqrt((q.x-off.x-s.x)*(q.x-off.x-s.x)+(q.y-off.y-s.y)*(q.y-off.y-s.y)));
+        });
+      } catch (err) { /* 用默认像素半径 */ }
+      const hit = molPointCapsule(px - off.x, py - off.y, s.x, s.y, s.x, s.y, rpx);
+      if (hit.inside) take("atom", atom, hit, ca, ca, fa, fa);
+    });
+  }
+  if (wantBond && molBondsVisible !== false) {
+    molEachBond(function (bond, low, high) {
+      if (!molAtomVisible(low) || !molAtomVisible(high)) return;
+      const st = MC.bondStyles[molBondKey(bond)];
+      if (molBondOrderValue(st, bond, low, high) === 0) return;
+      const radius = (st && typeof st.radius === "number" ? st.radius : molBondRadius);
+      if (!(radius > 1e-4)) return;
+      const a = molAtomDisplayPos(low), b = molAtomDisplayPos(high);
+      if (!a || !b) return;
+      const sa = molLocalScreen(v, host, a, off), sb = molLocalScreen(v, host, b, off);
+      if (!sa || !sb) return;
+      const dirs = molOccluderDirs(v);
+      const front = dirs ? dirs.front : { x: 0, y: 0, z: 1 };
+      const ca = molProjectClip(v, a), cb = molProjectClip(v, b);
+      const fa = molProjectClip(v, { x: a.x + front.x*radius, y: a.y + front.y*radius, z: a.z + front.z*radius });
+      const fb = molProjectClip(v, { x: b.x + front.x*radius, y: b.y + front.y*radius, z: b.z + front.z*radius });
+      if (!ca || !cb || !fa || !fb) return;
+      // 屏幕键宽：把模型半径投到屏幕右方向量得像素半径，保证“在键显示范围内”。
+      let rp = 2;
+      try {
+        const s0 = v.modelToScreen(a);
+        const s1 = v.modelToScreen({ x: a.x + (dirs ? dirs.right.x : 1)*radius,
+                                     y: a.y + (dirs ? dirs.right.y : 0)*radius,
+                                     z: a.z + (dirs ? dirs.right.z : 0)*radius });
+        if (s0 && s1) rp = Math.max(2, Math.sqrt((s1.x-s0.x)*(s1.x-s0.x)+(s1.y-s0.y)*(s1.y-s0.y)));
+      } catch (err) { /* 用默认像素半径 */ }
+      const hit = molPointCapsule(px - off.x, py - off.y, sa.x, sa.y, sb.x, sb.y, rp);
+      if (hit.inside) take("bond", bond, hit, ca, cb, fa, fb);
+    });
+  }
+  return best;
+}
+function molPickAtomAt(ev, withDistance) {
+  const hit = molPickDisplayed(ev, ["atom"]);
+  if (!hit || hit.kind !== "atom") return null;
+  return withDistance ? { obj: hit.obj, distance: hit.depth } : hit.obj;
+}
+function molClickSelect(ev, opts) {
+  const kind = opts && opts.kind;
+  const additive = opts && typeof opts.additive === "boolean"
+    ? opts.additive : !!(ev && (ev.ctrlKey || ev.metaKey));
+  // Ctrl/⌘+Shift：只拾取键；命中即累加选中，重复命中取消，亮黄色高亮线实时绘制。
+  if (kind === "bond") {
+    const hit = molPickDisplayed(ev, ["bond"]);
+    if (hit && hit.kind === "bond") molSelectBond(hit.obj, true);
+    else {
+      // 空白处：与选中原子一致，取消全部已选键并清掉黄色高亮线。
+      MC.pickBonds = [];
+      molDrawMeasure();
+      molMarkViewDirty();
+    }
+    return;
+  }
+  // Ctrl/⌘ 或 Shift：只拾取原子，避免透明键圆柱抢先命中。
+  if (kind === "atom") {
+    const hit = molPickDisplayed(ev, ["atom"]);
+    if (hit && hit.kind === "atom") {
+      const picked = hit.obj;
+      molSelectAtom({ model: picked.model, index: picked.index, elem: picked.elem },
+        additive, ev, opts);
+    } else if (!additive) {
+      // Shift+点空白同时取消已选原子和键，与键选择模式的清除行为一致。
+      MC.selectedAtoms = [];
+      MC.pickBonds = [];
+      molDrawMeasure();
+      molAfterSelectionChange(ev, opts);
+    }
+    return;
+  }
+  const hit = molPickDisplayed(ev);
+  if (hit && hit.kind === "bond" && (MC.selectMode || MC.measureMode)) {
+    molSelectBond(hit.obj, additive);
+    return;
+  }
+  if (hit && hit.kind === "atom") {
+    const picked = hit.obj;
     molSelectAtom({ model: picked.model, index: picked.index, elem: picked.elem },
       additive, ev, opts);
     return;
   }
   MC.selectedAtoms = [];
+  MC.pickBonds = [];
+  molDrawMeasure();
   molAfterSelectionChange(ev, opts);
+}
+
+// 点击添加模式：无选中原子时，由下一次画布点击决定加键/加环的落点。
+let molPendingAdd = null;
+function molSetPendingAdd(kind, size) {
+  molPendingAdd = { kind: kind, size: size || 6 };
+  document.body.classList.add("mol-pending-add");
+  MC.longPressHandled = true;
+  setTimeout(function () { MC.longPressHandled = false; }, 400);
+}
+function molCancelPendingAdd() {
+  if (!molPendingAdd) return false;
+  molPendingAdd = null;
+  document.body.classList.remove("mol-pending-add");
+  return true;
+}
+// 空白点击时，把屏幕位置投到经过相机注视点的平面上。
+function molScreenPointToModel(ev) {
+  const v = MC.viewer;
+  const fallback = molFracToCart([0.5, 0.5, 0.5], MC.cell) || { x: 0, y: 0, z: 0 };
+  if (!v || typeof v.screenOffsetToModel !== "function" || !ev) return fallback;
+  try {
+    const off = v.canvasOffset();
+    const canvas = v.getCanvas && v.getCanvas();
+    const w = v.WIDTH || (canvas && canvas.clientWidth) || 800;
+    const h = v.HEIGHT || (canvas && canvas.clientHeight) || 600;
+    const d = v.screenOffsetToModel(ev.clientX - off.left - w / 2, ev.clientY - off.top - h / 2);
+    // 相机注视点是场景坐标，modelToScreen 会再套 modelGroup 变换；
+    // 先换回模型坐标，再叠加屏幕位移，才能让环落在鼠标点击处。
+    const look = v.lookingAt || { x: 0, y: 0, z: 0 };
+    const mp = v.modelGroup && v.modelGroup.position;
+    const ref = mp ? { x: look.x - mp.x, y: look.y - mp.y, z: look.z - mp.z } : fallback;
+    return { x: ref.x + d.x, y: ref.y + d.y, z: ref.z + d.z };
+  } catch (err) { return fallback; }
+}
+function molApplyPendingAddAt(ev) {
+  const pending = molPendingAdd;
+  if (!pending) return false;
+  molCancelPendingAdd();
+  const atom = molPickAtomAt(ev);
+  if (pending.kind === "bond") {
+    if (!atom || !Number.isInteger(atom.index)) {
+      toast(tx("请点击原子以添加键和原子"), true, $("molAddBonded"));
+      return false;
+    }
+    return molAddBondedElement([atom.index]);
+  }
+  const opts = atom && Number.isInteger(atom.index)
+    ? { anchorIndex: atom.index } : { center: molScreenPointToModel(ev) };
+  return molAddCarbonRing(pending.size, opts);
 }
 
 
@@ -3584,6 +4070,7 @@ function molSelectorAllFrames(atom) {
 function molClearGraphics() {
   molClearLabels(MC.measureLabels);
   MC.measureLines = [];
+  MC.bondHighlightLines = [];
 }
 
 function molHasPicks() {
@@ -3637,6 +4124,14 @@ function molAddPickLine(start, end) {
   });
 }
 
+// 选中的键用亮黄色粗线高亮；隐藏（键级 0）的键仍保留选中标记，方便改回。
+function molAddBondHighlightLine(start, end, key) {
+  if (!MC.viewer) return;
+  MC.bondHighlightLines.push({
+    start: start, end: end, key: key, radius: 0.075, color: "#ffcc00",
+    dashed: false, dashLength: 0.35, gapLength: 0.15
+  });
+}
 // 测量样式改动后即时重绘（保留选中原子，不清空）。
 function molRedrawMeasure() {
   molDrawMeasure();
@@ -3652,7 +4147,13 @@ function molDrawMeasure() {
   const atoms = MC.pickAtoms || [];
   const bonds = MC.pickBonds || [];
   // 测量模式只限制新的左键拾取；已有标注在关闭模式后仍继续显示与重绘。
-  if (!MC.viewer || (!atoms.length && !bonds.length)) { molSyncClearButton(); return; }
+  if (!MC.viewer) { molSyncClearButton(); return; }
+  if (!atoms.length && !bonds.length) {
+    // 标注清空后也要重绘一次，否则线条覆盖层上残留上一次的高亮/测量线。
+    molSyncClearButton();
+    molSyncViewOverlays();
+    return;
+  }
   // 元素名标在原子上方；选中的原子持续累加，直到点“清除选中”才全部消失。
   atoms.forEach(function (atom) {
     const p = molAtomPos(atom);
@@ -3689,8 +4190,11 @@ function molDrawMeasure() {
       const start = molAtomPos(low);
       const vec = molVecSub(other, low);
       const end = molVecAdd(start, vec);
-      molAddPickLine(start, end);
-      molAddPickLabel(molVecMid(start, end), molVecLen(vec).toFixed(3) + " Å");
+      molAddBondHighlightLine(start, end, molBondKey(b));
+      if (MC.measureMode) {
+        molAddPickLine(start, end);
+        molAddPickLabel(molVecMid(start, end), molVecLen(vec).toFixed(3) + " Å");
+      }
     }
   });
   molSyncClearButton();
@@ -4713,6 +5217,16 @@ function molResetAllBondStyles() {
   MC.bondStyles = {};
   molApplyBondStyles();
 }
+// Delete：隐藏选中的键，即把键级设为 0；键仍保持选中，便于在面板中改回。
+function molHideSelectedBonds() {
+  const targets = (MC.pickBonds || []).filter(Boolean);
+  if (!targets.length) return false;
+  targets.forEach(function (b) { molBondStyle(b).order = 0; });
+  molApplyBondStyles();
+  molDrawMeasure();
+  toast(tx("已隐藏选中的键") + " " + targets.length, false);
+  return true;
+}
 function molClearBondPickShapes() {
   if (MC.viewer && MC.viewer.removeShape) {
     (MC.bondPickShapes || []).forEach(function (entry) {
@@ -4772,12 +5286,42 @@ function molIsoFromPickShape(shape) {
   }
   return null;
 }
+// 键选中：测量模式累加/取消；选中原子模式普通点击单选、Ctrl+点击累加/取消。
+function molSelectBond(bond, additive) {
+  if (!bond) return false;
+  if (!Array.isArray(MC.pickBonds)) MC.pickBonds = [];
+  const key = molBondKey(bond);
+  const at = MC.pickBonds.findIndex(function (b) { return b && molBondKey(b) === key; });
+  if (!additive) {
+    MC.pickBonds = [{ model: bond.model, a: bond.a, b: bond.b }];
+  } else if (at >= 0) {
+    MC.pickBonds.splice(at, 1);
+  } else {
+    MC.pickBonds.push({ model: bond.model, a: bond.a, b: bond.b });
+  }
+  MC.pickAtoms = [];
+  molDrawMeasure();
+  molMarkViewDirty();
+  return true;
+}
+function molSelectBondAt(ev, opts, dryRun) {
+  if (!MC.viewer || !(MC.selectMode || MC.measureMode)) return null;
+  const hit = molPickDisplayed(ev, ["bond"]);
+  if (!hit || hit.kind !== "bond") return null;
+  if (dryRun) return { bond: hit.obj, distance: hit.depth };
+  const additive = opts && typeof opts.additive === "boolean"
+    ? opts.additive : !!(MC.measureMode || (ev && (ev.ctrlKey || ev.metaKey)));
+  return molSelectBond(hit.obj, additive);
+}
 // 左键点在键的透明拾取圆柱上：切换该键键长；可同时选多条键，重复点同一条才取消。
 // 与原子测量互斥。3Dmol 调用签名是 (clickable, viewer, event)；右键由 host 的 contextmenu 处理，这里只认左键。
 function molOnBondClick(shape, viewer, ev, container, hits) {
   if (MC.longPressHandled) return;
   const button = ev && typeof ev.button === "number" ? ev.button : 0;
   if (button !== 0) return;
+  // 选中模式统一由画布 pointerup 的 molPickDisplayed 按显示几何判定，这里避免透明圆柱抢先命中原子。
+  if (MC.selectMode) return;
+  // 测量模式下点键累加/取消；非测量模式交回画布流程。
   if (!MC.measureMode) { molHidePickPanel(); return; }
   // 3Dmol 把 shape 本体作为第一个参数（shape.clickable 是布尔 true，不是 shape），
   // 不能直接取 shape.clickable；命中的是圆柱时它本身就在 bondPickShapes 里。
@@ -4805,14 +5349,7 @@ function molOnBondClick(shape, viewer, ev, container, hits) {
     } catch (err) { /* 比较失败时按键处理 */ }
   }
   molHidePickPanel();
-  if (!Array.isArray(MC.pickBonds)) MC.pickBonds = [];
-  const key = molBondKey(bond);
-  const at = MC.pickBonds.findIndex(function (b) { return molBondKey(b) === key; });
-  if (at >= 0) MC.pickBonds.splice(at, 1);
-  else MC.pickBonds.push(bond);
-  MC.pickAtoms = [];
-  molDrawMeasure();
-  molMarkViewDirty();
+  molSelectBond(bond, !!(MC.measureMode || (ev && (ev.ctrlKey || ev.metaKey))));
 }
 function molBondDefaults(bond) {
   const st = MC.bondStyles[molBondKey(bond)] || {};
@@ -4823,50 +5360,68 @@ function molBondDefaults(bond) {
     order: molBondOrderSetting(st)
   };
 }
+// 右键某条已选中的键时，对整个选中键集合批量改属性；未选中的键只作用于自身。
+function molBondTargets(bond) {
+  const all = Array.isArray(MC.pickBonds) ? MC.pickBonds.filter(Boolean) : [];
+  const key = molBondKey(bond);
+  if (!all.some(function (b) { return molBondKey(b) === key; })) return [bond];
+  return all;
+}
+function molApplyBondTargets(targets, mutate) {
+  if (!targets || !targets.length) return;
+  targets.forEach(function (b) { mutate(molBondStyle(b), b); });
+  molApplyBondStyles();
+}
 function molBuildBondPanel(bond) {
   const box = $("molPickStyleBox");
   if (!box) return;
   // 键面板复用同一个容器：改标记，切回空白/原子右键时才能重建“样式设置”。
   box.dataset.mode = "bond";
   box.innerHTML = "";
-  const d = molBondDefaults(bond);
-  const key = molBondKey(bond);
+  const targets = molBondTargets(bond);
+  const first = targets[0] || bond;
+  const d = molBondDefaults(first);
+  const key = molBondKey(first);
+  const many = targets.length > 1;
   const group = document.createElement("div");
   group.className = "mol-pick-group";
   // 顺序：键级、键粗、键颜色模式、键颜色（仅“自定义”时显示）。
-  group.appendChild(molMakeStyleRow({ id: "molBondPickOrder", label: "键级", type: "select",
+  group.appendChild(molMakeStyleRow({ id: "molBondPickOrder",
+    label: many ? "键级（" + targets.length + " 条键）" : "键级", type: "select",
     options: MOL_BOND_ORDER_OPTIONS,
     get: function () { return d.order === "auto" ? "auto" : String(d.order); },
     set: function (v) {
-      if (v === "auto") molBondStyle(bond).order = "auto";
-      else {
-        const n = molClampBondOrder(v);
-        molBondStyle(bond).order = n === null ? 1 : n;
-      }
-      molApplyBondStyle(bond);
+      molApplyBondTargets(targets, function (st) {
+        if (v === "auto") st.order = "auto";
+        else {
+          const n = molClampBondOrder(v);
+          st.order = n === null ? 1 : n;
+        }
+      });
     } }));
   group.appendChild(molMakeStyleRow({ id: "molBondPickRadius", label: "键粗",
     min: 0.02, max: 0.30, step: 0.01,
     get: function () { return d.radius; },
-    set: function (v) { molBondStyle(bond).radius = v; molApplyBondStyle(bond); } }));
+    set: function (v) { molApplyBondTargets(targets, function (st) { st.radius = v; }); } }));
   group.appendChild(molMakeStyleRow({ id: "molBondPickColorMode", label: "键颜色模式", type: "select",
     options: [{ key: "element", label: "按元素" }, { key: "custom", label: "自定义" }],
     get: function () { return d.color && (MC.bondStyles[key] || {}).color ? "custom" : "element"; },
     set: function (v) {
-      if (v === "custom") {
-        molBondStyle(bond).color = d.color;
-      } else if (MC.bondStyles[key]) {
-        delete MC.bondStyles[key].color;
-        if (!Object.keys(MC.bondStyles[key]).some(k => k !== "model" && k !== "a" && k !== "b")) {
-          delete MC.bondStyles[key];
+      molApplyBondTargets(targets, function (st, b) {
+        const bk = molBondKey(b);
+        if (v === "custom") st.color = d.color;
+        else {
+          delete st.color;
+          if (!Object.keys(st).some(function (k) { return k !== "model" && k !== "a" && k !== "b"; })) {
+            delete MC.bondStyles[bk];
+          }
         }
-      }
-      molApplyBondStyle(bond);
-      molBuildBondPanel(bond);
+      });
+      molBuildBondPanel(first);
     } }));
   const colorRow = molMakeStyleRow({ id: "molBondPickColor", label: "键颜色", type: "color",
     get: function () { return d.color; },
-    set: function (v) { molBondStyle(bond).color = v; molApplyBondStyle(bond); } });
+    set: function (v) { molApplyBondTargets(targets, function (st) { st.color = v; }); } });
   colorRow.id = "molBondPickColorRow";
   const colorInput = colorRow.querySelector('input[type="color"]');
   const custom = !!(MC.bondStyles[key] || {}).color;
@@ -4877,13 +5432,22 @@ function molBuildBondPanel(bond) {
 }
 function molOpenBondPanel(bond, ev) {
   if (!bond) { molOpenStylePanel(ev); return; }
+  const norm = { model: bond.model, a: bond.a, b: bond.b };
+  const key = molBondKey(norm);
+  const inSelection = (MC.pickBonds || []).some(function (b) { return b && molBondKey(b) === key; });
+  if (!inSelection) {
+    MC.pickBonds = [norm];
+    MC.pickAtoms = [];
+    molDrawMeasure();
+  }
   MC.styleAtom = null;
-  MC.styleBond = bond;
+  MC.styleBond = norm;
   MC.pickMode = "bond";
   const panel = $("molPickPanel");
   if (!panel) return;
   const title = $("molPickTitle");
-  if (title) title.textContent = tx("键级");
+  const count = molBondTargets(norm).length;
+  if (title) title.textContent = tx("键级") + (count > 1 ? " (" + count + ")" : "");
   panel.setAttribute("aria-label", tx("键级"));
   const colorRow = $("molPickColorRow"), sizeRow = $("molPickSizeRow"), styleBox = $("molPickStyleBox");
   if (colorRow) colorRow.classList.add("hidden");
@@ -4897,8 +5461,10 @@ function molOpenBondPanel(bond, ev) {
 
 function molResetPickSettings() {
   if (MC.pickMode === "bond") {
-    if (MC.styleBond) molResetBondStyle(MC.styleBond);
-    if (MC.styleBond) molBuildBondPanel(MC.styleBond);
+    if (MC.styleBond) {
+      molBondTargets(MC.styleBond).forEach(molResetBondStyle);
+      molBuildBondPanel(MC.styleBond);
+    }
     return;
   }
   if (MC.pickMode === "iso") {
@@ -4949,29 +5515,23 @@ function molOnContextMenu(ev) {
   ev.preventDefault();
   if (!MC.viewer) return;
   let atom = null, bond = null, iso = null;
-  try {
-    const xy = MC.viewer.mouseXY(ev.pageX, ev.pageY);
-    // 原子、键拾取圆柱与等值面可能同时命中；取射线距离更近者，
-    // 从而准确区分“点在原子上 / 键上 / 等值面上 / 空白处”。
-    const atomHits = MC.viewer.targetedObjects(xy.x, xy.y, MC.viewer.clickables || []) || [];
-    const menuObjects = MC.viewer.contextMenuEnabledObjects || [];
-    const menuHits = menuObjects.length
-      ? (MC.viewer.targetedObjects(xy.x, xy.y, menuObjects) || []) : [];
-    const bondHits = menuHits.filter(function (h) { return !!molBondFromPickShape(h.clickable); });
-    const isoHits = menuHits.filter(function (h) { return !!molIsoFromPickShape(h.clickable); });
-    const atomTarget = molNearestTarget(atomHits, molResolveAtom);
-    const bondTarget = molNearestTarget(bondHits, function (h) { return molBondFromPickShape(h.clickable); });
-    const isoTarget = molNearestTarget(isoHits, function (h) { return molIsoFromPickShape(h.clickable); });
-    const candidates = [];
-    if (atomTarget) candidates.push({ d: atomTarget.distance, kind: "atom", obj: atomTarget.obj });
-    if (bondTarget) candidates.push({ d: bondTarget.distance, kind: "bond", obj: bondTarget.obj });
-    if (isoTarget) candidates.push({ d: isoTarget.distance, kind: "iso", obj: isoTarget.obj });
-    candidates.sort(function (a, b) { return a.d - b.d; });
-    const hit = candidates[0];
-    if (hit && hit.kind === "atom") atom = hit.obj;
-    else if (hit && hit.kind === "bond") bond = hit.obj;
-    else if (hit && hit.kind === "iso") iso = hit.obj;
-  } catch (err) { /* 拾取失败时按空白处处理 */ }
+  // 原子/键统一按“显示出来的几何”判定：球半径内才算原子，键宽内才算键。
+  const hit = molPickDisplayed(ev);
+  if (hit && hit.kind === "atom") atom = hit.obj;
+  else if (hit && hit.kind === "bond") bond = hit.obj;
+  // 等值面仍用射线拾取（曲面无法用屏幕胶囊近似）。
+  if (!atom && !bond) {
+    try {
+      const xy = MC.viewer.mouseXY(ev.pageX, ev.pageY);
+      const menuObjects = MC.viewer.contextMenuEnabledObjects || [];
+      const menuHits = menuObjects.length
+        ? (MC.viewer.targetedObjects(xy.x, xy.y, menuObjects) || []) : [];
+      const isoTarget = molNearestTarget(menuHits.filter(function (h) {
+        return !!molIsoFromPickShape(h.clickable);
+      }), function (h) { return molIsoFromPickShape(h.clickable); });
+      if (isoTarget) iso = isoTarget.obj;
+    } catch (err) { /* 拾取失败时按空白处理 */ }
+  }
   if (iso) molOpenStylePanel(ev, "iso");
   else if (atom && MC.selectMode) {
     molOpenAtomPanel({ model: atom.model, index: atom.index, elem: atom.elem }, ev);
@@ -5021,7 +5581,7 @@ function bindDDElements(btn, menu, formatLabel, onChange) {
   }
   function choose(li) {
     if (!li) return;
-    const btnEl = wrapper.querySelector(".mol-dd-btn");
+    const btnEl = wrapper && (wrapper.querySelector(".mol-dd-btn") || btn);
     listItems().forEach(function (item) { item.setAttribute("aria-selected", "false"); });
     li.setAttribute("aria-selected", "true");
     // 向下弹出的菜单用 ▼，其余沿用 ▲；图标型按钮只更新内部标签，不覆盖 SVG。
@@ -6501,6 +7061,7 @@ function setMolPlayerVisible(on) {
 
 function closeStructure() {
   cancelMolLoad();
+  molCancelPendingAdd();
   clearDirty($("molView"));
   setMolArchiveEnabled(false);
   stopMolPlay();
@@ -6540,7 +7101,7 @@ function closeStructure() {
 function molBindViewControls(host) {
   if (!host || host._mctaPanLongPress) return;
   host._mctaPanLongPress = true;
-  let panDrag = null, press = null, selDrag = null, midDrag = null;
+  let panDrag = null, press = null, selDrag = null, midDrag = null, pendingDown = null;
   let shortcutGuardTimer = null;
   host.addEventListener("pointerdown", function (ev) {
     // Shift+中键拖动用于移动选中原子；阻止中键自动滚动。
@@ -6553,14 +7114,26 @@ function molBindViewControls(host) {
     }
     if (ev.button !== 0) return;
     if (ev.target && ev.target.closest && ev.target.closest(".zoom-ctl")) return;
-    // Shift+左键框选、Ctrl(⌘)+左键点选都可直接选中原子，无需先进入按钮模式；
-    // 这两种方式只高亮，不新建“原子坐标”弹窗。按钮模式下的普通点击仍会弹出弹窗。
-    const shortcut = !!(ev.shiftKey || ev.ctrlKey || ev.metaKey);
+    if (molPendingAdd) {
+      ev.preventDefault(); ev.stopPropagation();
+      MC.longPressHandled = true;
+      pendingDown = { x: ev.clientX, y: ev.clientY };
+      try { host.setPointerCapture(ev.pointerId); } catch (err) {}
+      return;
+    }
+    // 修饰键直接选择（无需先进入按钮模式）：Ctrl/⌘+点击=追加或取消原子；
+    // Shift+拖动=框选原子；Ctrl/⌘+Shift+点击或拖动=选中键（多条累加，重复取消）。
+    // 不按修饰键则只是普通点击，交给 3Dmol 原有交互；以上快捷键只高亮，不弹坐标面板。
+    const ctrl = !!(ev.ctrlKey || ev.metaKey);
+    const shift = !!ev.shiftKey;
+    const shortcut = ctrl || shift;
+    const bondMode = ctrl && shift;
     if (MC.selectMode || shortcut) {
-      const box = !!ev.shiftKey;
+      const box = !!shift;
       selDrag = { x: ev.pageX, y: ev.pageY, cx: ev.clientX, cy: ev.clientY,
                   dragging: false, box: box, shortcut: shortcut,
-                  additive: !!(ev.ctrlKey || ev.metaKey) };
+                  kind: bondMode ? "bond" : "atom",
+                  additive: bondMode ? true : ctrl };
       if (box || shortcut) {
         ev.preventDefault(); ev.stopPropagation();
         try { host.setPointerCapture(ev.pointerId); } catch (err) {}
@@ -6602,6 +7175,7 @@ function molBindViewControls(host) {
     };
   }, true);
   host.addEventListener("pointermove", function (ev) {
+    if (pendingDown) return;
     if (midDrag) {
       ev.preventDefault(); ev.stopPropagation();
       molMoveSelectedByPixels(ev.clientX - midDrag.cx, ev.clientY - midDrag.cy, true);
@@ -6638,6 +7212,15 @@ function molBindViewControls(host) {
   }, true);
   ["pointerup", "pointercancel"].forEach(function (name) {
     host.addEventListener(name, function (ev) {
+      if (pendingDown) {
+        const d = pendingDown; pendingDown = null;
+        if (name === "pointerup" && Math.abs(ev.clientX - d.x) < 6 &&
+            Math.abs(ev.clientY - d.y) < 6) {
+          molApplyPendingAddAt(ev);
+        }
+        setTimeout(function () { MC.longPressHandled = false; }, 0);
+        return;
+      }
       if (midDrag) {
         molPushTransformHistory(midDrag.before);
         midDrag = null;
@@ -6654,7 +7237,7 @@ function molBindViewControls(host) {
         }
         if (name === "pointerup") {
           const opts = d.shortcut
-            ? { silent: !MC.selectMode, additive: d.additive } : undefined;
+            ? { silent: !MC.selectMode, additive: d.additive, kind: d.kind } : undefined;
           if (d.box && d.dragging) molBoxSelect(d, ev, opts);
           else if (!d.dragging) molClickSelect(ev, opts);
           // 普通左键拖动已交给 3Dmol 旋转视图，这里不处理选中。
@@ -7178,6 +7761,7 @@ $("molZoomIn").onclick = function () { molZoom(true); };
 $("molZoomOut").onclick = function () { molZoom(false); };
 $("molSelectAtoms").onclick = function (ev) {
   ev.stopPropagation();
+  molCancelPendingAdd();
   MC.selectMode = !MC.selectMode;
   if (MC.selectMode) {
     MC.measureMode = false;
@@ -7219,6 +7803,36 @@ if (_rDrop) _rDrop.onclick = function (ev) {
   if (periodic) periodic.onclick = function (ev) { ev.stopPropagation(); };
   const confirm = $("molAddConfirm");
   if (confirm) confirm.onclick = function (ev) { ev.stopPropagation(); molSubmitAddAtom(); };
+  const bonded = $("molAddBonded");
+  if (bonded) {
+    bonded.title = tx("添加键和原子（按价键规则）");
+    bonded.setAttribute("aria-label", bonded.title);
+    bonded.onclick = function (ev) {
+      ev.stopPropagation();
+      const sym = $("molAddElem") ? molResolveElement($("molAddElem").value) : null;
+      if (!sym) { toast(tx("元素名或符号无效"), true, bonded); return; }
+      const sels = molAtomPanelSelections();
+      if (sels.length) { molCancelPendingAdd(); molAddBondedElement(); return; }
+      molHideAddPanel();
+      molSetPendingAdd("bond");
+      toast(tx("请点击原子以添加键和原子"), false, bonded);
+    };
+  }
+  const ringBtn = $("molAddRingBtn"), ringMenu = $("molAddRingMenu");
+  if (ringBtn) {
+    ringBtn.title = tx("添加碳环");
+    ringBtn.setAttribute("aria-label", ringBtn.title);
+  }
+  if (ringMenu) ringMenu.querySelectorAll("li span").forEach(function (span) { span.textContent = tx(span.textContent); });
+  if (ringBtn && ringMenu) {
+    bindDDElements(ringBtn, ringMenu, null, function (val) {
+      const size = Number(val), sels = molAtomPanelSelections();
+      if (sels.length) { molCancelPendingAdd(); molAddCarbonRing(size, { anchorIndex: sels[0].index }); return; }
+      molHideAddPanel();
+      molSetPendingAdd("ring", size);
+      toast(tx("请点击原子或空白区域以添加碳环"), false, ringBtn);
+    });
+  }
   const input = $("molAddElem");
   if (input) input.onkeydown = function (ev) {
     if (ev.key === "Enter") { ev.preventDefault(); molSubmitAddAtom(); }
@@ -7228,8 +7842,12 @@ if (_rDrop) _rDrop.onclick = function (ev) {
 document.addEventListener("keydown", function (ev) {
   if (!MC) return;
   const tag = ev.target && ev.target.tagName;
+  if (ev.key === "Escape" && molCancelPendingAdd()) {
+    ev.preventDefault(); ev.stopPropagation(); return;
+  }
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
   if (ev.key === "Delete" || ev.key === "Backspace") {
+    if ((MC.pickBonds || []).length) { ev.preventDefault(); molHideSelectedBonds(); return; }
     if (!(MC.selectedAtoms || []).length) return;
     ev.preventDefault(); molDeleteSelected(); return;
   }

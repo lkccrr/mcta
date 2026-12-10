@@ -586,6 +586,16 @@
   .mol-add-cell:hover{background:#dbeafe;color:#1d4ed8;}
   .mol-add-panel .mol-pick-head .mol-add-icon{width:24px;height:24px;min-width:24px;padding:0;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;color:#2563eb;}
   .mol-add-panel .mol-add-icon svg{display:block;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
+  .mol-add-panel .mol-pick-head .mol-add-ops{display:inline-flex;align-items:center;gap:4px;}
+  .mol-add-panel .mol-add-ops .mol-add-icon{border:0;background:var(--bg);cursor:pointer;box-shadow:2px 2px 5px var(--sd),-2px -2px 5px var(--sl);}
+  .mol-add-panel .mol-add-ops .mol-add-icon:hover{box-shadow:4px 4px 9px var(--sd),-4px -4px 9px var(--sl);}
+  .mol-add-panel .mol-add-ops .mol-add-icon:active{box-shadow:inset 2px 2px 5px var(--sd),inset -2px -2px 5px var(--sl);}
+  .mol-add-panel .mol-add-ops .mol-add-icon:disabled{opacity:.45;cursor:not-allowed;}
+  .mol-add-panel .mol-add-dd .mol-dd-menu{min-width:96px;right:0;}
+  .mol-add-panel .mol-add-dd .mol-dd-menu li{display:flex;align-items:center;gap:8px;font-size:12px;padding:4px 10px;}
+  .mol-ring-menu .mol-ring-icon{display:block;width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;flex:none;}
+  .mol-pending-add #molCanvas,.mol-pending-add #molCanvas canvas{cursor:crosshair !important;}
+  .mol-add-panel .mol-add-ring-btn .mol-dd-caret{font-size:7px;line-height:1;margin-left:1px;}
   .mol-periodic-panel{width:382px;z-index:21;}
   .mol-periodic-panel .mol-add-table{max-height:150px;}
   .mol-sel-box{position:absolute;border:1px dashed #2563eb;background:rgba(37,99,235,.12);pointer-events:none;z-index:30;}

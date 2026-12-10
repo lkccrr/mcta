@@ -983,20 +983,18 @@ done
         self._reconnect()
 
     def remote_for(self, rel, check=True):
-        """rel → 远程绝对路径；默认限制在远程运行目录内，防止绝对路径或 .. 越界。
+        """rel → 远程绝对路径；相对路径基于远程运行目录解析。
 
-        check=False 仅供 set_root 解析用户显式指定的起始目录：此时运行目录边界
-        尚未确定，不能拿旧边界去校验新目录。
+        与本地模式一致，路径不再限制在运行目录之内：软链接、.. 与绝对路径都按
+        远程用户的系统权限处理。终端可以 cd 到任意目录，页面列表必须能跟随，
+        否则目录与终端路径会失去同步。check 参数保留兼容旧调用，现仅作占位。
         """
         raw = str(rel or "").replace("\\", "/").strip()
         if not raw or raw == ".":
             return self.root
         root = posixpath.normpath(self.root)
-        p = posixpath.normpath(
+        return posixpath.normpath(
             raw if raw.startswith("/") else posixpath.join(root, raw))
-        if check and p != root and not p.startswith(root.rstrip("/") + "/"):
-            raise RemoteError("路径必须位于远程运行目录 %s 内" % root)
-        return p
 
     def rel(self, remote):
         value = posixpath.relpath(posixpath.normpath(remote), self.root)
@@ -1748,7 +1746,7 @@ class SocksShare:
 class RemoteForwardChannel:
     """把远端 mt.server 的 HTTP 服务经 ssh -L 暴露到本地 -p 端口。
 
-    mode="tcp" ：远端只监听 127.0.0.1:<remote_port>，-P 指定端口，强制 token。
+    mode="tcp" ：远端只监听 127.0.0.1:<remote_port>，-P 指定端口，默认启用 token（-N 可关闭）。
     mode="unix"：远端只监听 Unix socket，token 可选；默认由远端生成并在本地显示。
     远端命令用 exec 前台运行且不落日志，stdout/stderr 全部经 ssh 回传本地；
     ssh 退出时远端进程随之结束，不会留下孤儿服务。
@@ -1809,8 +1807,9 @@ class RemoteForwardChannel:
         server = " ".join(shlex.quote(str(x)) for x in self.server_cmd)
         if self.mode == "tcp":
             target = "127.0.0.1:%d" % self.remote_port
-            run = ("%s -p %d -L 127.0.0.1 -f -Y -d %s"
-                   % (server, self.remote_port, shlex.quote(self.directory)))
+            extra = " --no-token" if self.no_token else ""
+            run = ("%s -p %d -L 127.0.0.1 -f -Y%s -d %s"
+                   % (server, self.remote_port, extra, shlex.quote(self.directory)))
         else:
             sock = self.remote_socket
             directory = posixpath.dirname(sock)
@@ -2111,22 +2110,6 @@ class _RemoteTerminal:
         self._open_channel()
         threading.Thread(target=self._reader, daemon=True).start()
 
-    def _write_shell_rc(self):
-        """在远程写临时 rc：登录 shell 加载用户配置后设置 OSC 7 与初始目录。"""
-        rc = "/tmp/mcta-shell-rc-%d" % os.getpid()
-        # bash --login 已经读取 /etc/profile 与 ~/.profile（后者通常加载 ~/.bashrc），
-        # 这里不再重复 source，否则 PATH 会被叠加成与登录 shell 不一致的结果。
-        content = (
-            _PROMPT_SETUP.decode("utf-8") + "\n"
-            + "cd " + shlex.quote(self.cwd_value) + "\n"
-        )
-        if hasattr(self.fs, "write_rc"):
-            self.fs.write_rc(rc, content)
-        else:
-            with self.fs.sftp.open(rc, "w") as handle:
-                handle.write(content)
-        return rc
-
     def _open_channel(self):
         channel = None
         try:
@@ -2136,10 +2119,16 @@ class _RemoteTerminal:
                 term="xterm-256color",
                 width=max(20, self.cols), height=max(4, self.rows))
             channel.set_combine_stderr(True)
-            rc = self._write_shell_rc()
-            # sshd 直接执行这条命令，输入回显机制不会介入，
-            # 因此 PROMPT_COMMAND 与 cd 都不会出现在 xterm 里。
-            channel.exec_command("exec bash --login --rcfile " + shlex.quote(rc) + " -i")
+            # bash 的 --login 会忽略 --rcfile（登录 shell 只读 profile），
+            # 之前写临时 rc 的方式导致 PROMPT_COMMAND 从未生效，终端 cwd 永远
+            # 停在开始目录，页面目录与终端不同步。改为把这些设置 export 出来，
+            # 登录 shell 会继承导出的环境变量；cd 放在 exec 前执行，登录 shell
+            # 就从页面所在目录启动。sshd 直接执行命令，输入回显不会介入。
+            setup = (
+                _PROMPT_SETUP.decode("utf-8") + "\n"
+                + "cd " + shlex.quote(self.cwd_value) + "\n"
+            )
+            channel.exec_command(setup + "exec bash --login -i")
             self._hide_setup = False
         except Exception:
             if channel is not None:

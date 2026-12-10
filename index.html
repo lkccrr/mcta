@@ -1029,7 +1029,7 @@ mt.server -S</pre>
         远程服务器不必把网页端口对外开放。先在服务器上进入要浏览的目录运行 mt.server -p 9068，保持默认的 127.0.0.1 监听；再在本地计算机用 SSH 把远程的 9068 端口转发到本地的 9068，本地浏览器就能像访问本地服务一样打开页面。SSH 命令里要写远程登录用户名和 SSH 端口（示例 -p 22 user@remote，22 是 SSH 端口，不是网页端口）。链路全程走 SSH 加密通道，远程网页服务只监听回环地址。
       </p>
       <p style="margin:0 0 6px">
-        以上转发可以自动完成：使用 <code>mt.server -R user@host -P 9069 -p 9068</code>，远端 mt.server 只监听回环地址 9069，本地 9068 端口经 <code>ssh -L</code> 转发，<b>强制启用 token</b>；或使用 <code>mt.server -R user@host -c -p 9068</code>，远端只开 Unix socket（默认 <code>~/.config/mcta/sock/mcta.sock</code>，可用 <code>-u PATH</code> 或 <code>--u-path PATH</code> 改），token 可选，加 <code>-N</code> 则关闭。两种方式都会先在远端检测 mt.server，远端不写日志、输出全部回传本地；本地端口被占用或远端启动失败会报错退出，本地 Ctrl+C 结束时远端进程也会退出。启用 token 时由远端生成本地显示。
+        以上转发可以自动完成：使用 <code>mt.server -R user@host -P 9069 -p 9068</code>，远端 mt.server 只监听回环地址 9069，本地 9068 端口经 <code>ssh -L</code> 转发，<b>默认启用 token，可加 -N 关闭</b>；或使用 <code>mt.server -R user@host -c -p 9068</code>，远端只开 Unix socket（默认 <code>~/.config/mcta/sock/mcta.sock</code>，可用 <code>-u PATH</code> 或 <code>--u-path PATH</code> 改），token 可选，加 <code>-N</code> 则关闭。两种方式都会先在远端检测 mt.server，远端不写日志、输出全部回传本地；本地端口被占用或远端启动失败会报错退出，本地 Ctrl+C 结束时远端进程也会退出。启用 token 时由远端生成本地显示。
       </p>
       <figure class="card tunnel-card">
         <svg class="tunnel-fig" viewBox="0 0 720 280" role="img" aria-label="SSH 端口转发关系示意图">
@@ -1114,10 +1114,11 @@ mt.server -S</pre>
             <tr><td>滚轮</td><td>缩放视图，与工具栏的放大、缩小等效。</td></tr>
             <tr><td>中键拖动</td><td>平移视角，与 Alt + 方向键等效。</td></tr>
             <tr><td>单击原子</td><td>在“选中原子”模式下弹出原子坐标面板，可改元素、坐标与固定方向。</td></tr>
-            <tr><td>Shift + 左键框选</td><td>框选多个原子；不需先进入选中模式，只高亮、不弹坐标面板。</td></tr>
-            <tr><td>Ctrl / ⌘ + 左键点选</td><td>逐个追加或取消选中原子，同样只高亮、不弹坐标面板。</td></tr>
+            <tr><td>Ctrl / ⌘ + 左键点选</td><td>点选原子，可逐个追加或取消选中；不需先进入选中模式，只高亮、不弹坐标面板。</td></tr>
+            <tr><td>Shift + 左键框选</td><td>框选多个原子；点击空白可取消已选中的原子和键；不需先进入选中模式，只高亮、不弹坐标面板。</td></tr>
+            <tr><td>Ctrl / ⌘ + Shift + 左键点选 / 框选</td><td>点选或框选键，可同时选中多条，重复点选同一条则取消；选中键以亮黄色高亮显示，不弹面板。</td></tr>
             <tr><td>Shift + 中键拖动</td><td>按屏幕方向移动已选中的原子。</td></tr>
-            <tr><td>右键 / 长按</td><td>按命中对象打开样式弹窗：空白处为外观、键、晶格与测量，原子或键为单项样式，坐标轴为轴设置，等值面为透明度与正负配色。</td></tr>
+            <tr><td>右键 / 长按</td><td>按命中对象打开样式弹窗：空白处为外观、键、晶格与测量，原子或键为单项样式（右键已选中的键可批量修改多条键的属性），坐标轴为轴设置，等值面为透明度与正负配色。</td></tr>
           </tbody>
         </table>
       </div>
@@ -1132,7 +1133,7 @@ mt.server -S</pre>
             <tr><td>顺 / 逆时针旋转</td><td>按“旋转轴”和“旋转角度”设定的轴向与步长转动视图。</td></tr>
             <tr><td>缩放比例 / 放大 / 缩小</td><td>设定每次点击放大或缩小的倍率。</td></tr>
             <tr><td>视角</td><td>在正交与透视投影之间切换。</td></tr>
-            <tr><td>选中原子 / 增加原子 / 清除选中</td><td>切换拾取模式、打开添加原子面板、清空当前选择。</td></tr>
+            <tr><td>选中原子 / 增加原子 / 清除选中</td><td>切换拾取模式、打开添加原子面板、清空当前选择。面板中的三个按钮依次按元素输入框添加原子、按价键规则添加键和元素原子、从菜单添加碳的四至八元环。添加键和原子时，若已有选中原子则直接添加，否则点击某个原子后添加；添加氢时按中心原子的剩余价态一次补满，其他元素仍只加一个；加环时，若已有选中原子则在该原子上连接碳环，否则点击原子或空白区域添加。新增原子与已有原子重叠或过近时会取消添加并提醒。</td></tr>
             <tr><td>测量模式</td><td>左键依次点选原子或键，测量距离与夹角。</td></tr>
             <tr><td>密度类型</td><td>密度文件含两组数据时，在浮窗右上角切换总电荷密度与自旋密度。</td></tr>
             <tr><td>帧播放</td><td>多帧轨迹的播放工具栏，可切首末帧、逐帧、正放或倒放，并调播放速度；在浮窗右上角。</td></tr>
@@ -1149,7 +1150,7 @@ mt.server -S</pre>
             <tr><td>Alt + 方向键</td><td>平移视角，等同中键拖动。</td></tr>
             <tr><td>Shift + 方向键</td><td>旋转选中的原子：上/下绕 X 轴、左/右绕 Y 轴。</td></tr>
             <tr><td>Shift + Alt + 方向键</td><td>在屏幕平面内移动选中的原子。</td></tr>
-            <tr><td>Delete / Backspace</td><td>删除所有选中的原子。</td></tr>
+            <tr><td>Delete / Backspace</td><td>优先隐藏所有选中的键（键级 0），否则删除所有选中的原子。</td></tr>
             <tr><td>Ctrl / ⌘ + Shift + F</td><td>切换选中原子的固定状态：全固定与取消固定之间往返。</td></tr>
             <tr><td>Esc</td><td>关闭当前弹窗或浮窗；依次关闭坐标面板、拾取面板、周期表、保存框，最后关闭结构浮窗。</td></tr>
             <tr><td>下拉菜单 ↑ / ↓</td><td>在展开的下拉里移动高亮项，Enter 或空格确认，Esc 取消。</td></tr>
@@ -1503,7 +1504,7 @@ mt.server -S</pre>
       "以上转发可以自动完成：使用": "Forwarding can be automated: use ",
       "，远端 mt.server 只监听回环地址 9069，本地 9068 端口经": ", the remote mt.server listens only on loopback port 9069 and local port 9068 is forwarded via ",
       "转发，": " to it, ",
-      "强制启用 token": "token mandatory",
+      "默认启用 token，可加 -N 关闭": "token enabled by default; add -N to disable",
       "；或使用": "; or use ",
       "，远端只开 Unix socket（默认": ", the remote host opens only a Unix socket (default ",
       "，可用": ", which can be changed with ",
@@ -1539,14 +1540,16 @@ mt.server -S</pre>
       "平移视角，与 Alt + 方向键等效。": "Pan the view, same as Alt + arrow keys.",
       "单击原子": "Click an atom",
       "在“选中原子”模式下弹出原子坐标面板，可改元素、坐标与固定方向。": "In \"Select atoms\" mode, opens the atom coordinate panel to edit element, coordinates and fixed directions.",
-      "Shift + 左键框选": "Shift + left-drag box",
-      "框选多个原子；不需先进入选中模式，只高亮、不弹坐标面板。": "Box-select several atoms without entering selection mode first; highlights only and does not open the coordinate panel.",
       "Ctrl / ⌘ + 左键点选": "Ctrl / ⌘ + left-click",
-      "逐个追加或取消选中原子，同样只高亮、不弹坐标面板。": "Add or deselect atoms one by one; also highlights only and does not open the coordinate panel.",
+      "点选原子，可逐个追加或取消选中；不需先进入选中模式，只高亮、不弹坐标面板。": "Click to select atoms one by one, adding or deselecting them; no need to enter selection mode first; highlights only and does not open the coordinate panel.",
+      "Shift + 左键框选": "Shift + left-drag box",
+      "框选多个原子；点击空白可取消已选中的原子和键；不需先进入选中模式，只高亮、不弹坐标面板。": "Box-select several atoms; clicking empty space clears the selected atoms and bonds; no need to enter selection mode first; highlights only and does not open the coordinate panel.",
+      "Ctrl / ⌘ + Shift + 左键点选 / 框选": "Ctrl / ⌘ + Shift + left-click / drag",
+      "点选或框选键，可同时选中多条，重复点选同一条则取消；选中键以亮黄色高亮显示，不弹面板。": "Click or box-select bonds; several can be selected at once, and clicking the same bond again deselects it. Selected bonds are highlighted in bright yellow and no panel opens.",
       "Shift + 中键拖动": "Shift + middle-drag",
       "按屏幕方向移动已选中的原子。": "Move selected atoms in the screen plane.",
       "右键 / 长按": "Right-click / long press",
-      "按命中对象打开样式弹窗：空白处为外观、键、晶格与测量，原子或键为单项样式，坐标轴为轴设置，等值面为透明度与正负配色。": "Opens a style popup depending on what is hit: appearance, bonds, cell and measurement on empty space; single-item style on an atom or bond; axis settings on the axes; opacity and positive/negative colors on an isosurface.",
+      "按命中对象打开样式弹窗：空白处为外观、键、晶格与测量，原子或键为单项样式（右键已选中的键可批量修改多条键的属性），坐标轴为轴设置，等值面为透明度与正负配色。": "Opens a style popup depending on what is hit: appearance, bonds, cell and measurement on empty space; single-item style on an atom or bond (right-clicking a selected bond edits all selected bonds at once); axis settings on the axes; opacity and positive/negative colors on an isosurface.",
       "工具栏按钮": "Toolbar buttons",
       "按钮": "Button",
       "作用": "Function",
@@ -1561,7 +1564,7 @@ mt.server -S</pre>
       "视角": "Projection",
       "在正交与透视投影之间切换。": "Switch between orthographic and perspective projection.",
       "选中原子 / 增加原子 / 清除选中": "Select atoms / Add atom / Clear selection",
-      "切换拾取模式、打开添加原子面板、清空当前选择。": "Toggle pick mode, open the add-atom panel and clear the current selection.",
+      "切换拾取模式、打开添加原子面板、清空当前选择。面板中的三个按钮依次按元素输入框添加原子、按价键规则添加键和元素原子、从菜单添加碳的四至八元环。添加键和原子时，若已有选中原子则直接添加，否则点击某个原子后添加；添加氢时按中心原子的剩余价态一次补满，其他元素仍只加一个；加环时，若已有选中原子则在该原子上连接碳环，否则点击原子或空白区域添加。新增原子与已有原子重叠或过近时会取消添加并提醒。": "Toggle pick mode, open the add-atom panel and clear the current selection. The panel has three buttons: add the element from the element field, add a bond and atom of that element by valence rules, and choose a 4- to 8-membered carbon ring from the menu. To add a bond and atom, existing selections are used immediately; otherwise, click an atom to add it. Hydrogen is added to fill all remaining valence of the center atom at once, while other elements still add only one atom. To add a ring, an existing selection is used as the attachment atom; otherwise, click an atom or empty space to place the ring. If a new atom overlaps or is too close to an existing atom, the addition is cancelled with a reminder.",
       "测量模式": "Measure mode",
       "左键依次点选原子或键，测量距离与夹角。": "Left-click atoms or bonds in turn to measure distances and angles.",
       "密度类型": "Density type",
@@ -1579,7 +1582,7 @@ mt.server -S</pre>
       "Shift + Alt + 方向键": "Shift + Alt + arrow keys",
       "在屏幕平面内移动选中的原子。": "Move selected atoms in the screen plane.",
       "Delete / Backspace": "Delete / Backspace",
-      "删除所有选中的原子。": "Delete all selected atoms.",
+      "优先隐藏所有选中的键（键级 0），否则删除所有选中的原子。": "Hide all selected bonds first (bond order 0); otherwise delete all selected atoms.",
       "Ctrl / ⌘ + Shift + F": "Ctrl / ⌘ + Shift + F",
       "切换选中原子的固定状态：全固定与取消固定之间往返。": "Toggle the fixed state of selected atoms between fully fixed and unfrozen.",
       "Esc": "Esc",
@@ -1803,7 +1806,7 @@ mt.server -S</pre>
       // mt.server 自身的展开/收起仍由它前面的箭头控制。
       if (inStructure) setServerGroup(true);
       else if (name === 'start') setServerGroup(cmdList.classList.contains('open'));
-      else if (name === 'server') { /* mt.server：由箭头控制展开状态 */ }
+      else if (name === 'server') { /* mt.server：三级展开/收起由箭头单独控制，点击目录本身不隐藏 */ }
       else if (inSub) setServerGroup(true);
       else setServerGroup(false);
       if (location.hash !== '#' + name) {
@@ -1816,8 +1819,13 @@ mt.server -S</pre>
       setGroup(!cmdList.classList.contains('open'));
     });
     if (serverToggle) {
-      serverToggle.addEventListener('click', function () {
-        setServerGroup(!structureList.classList.contains('open'));
+      // 点击 mt.server 只展开三级“结构查看”，不收起；收起由箭头单独控制。
+      serverToggle.addEventListener('click', function (e) {
+        if (e.target && e.target.closest && e.target.closest('.chev')) {
+          setServerGroup(!structureList.classList.contains('open'));
+        } else {
+          setServerGroup(true);
+        }
       });
     }
 
@@ -2033,7 +2041,7 @@ mt.server -S</pre>
   -v, -V, --version     显示版本号（各子命令同样支持）`;
 
     /* 兜底值与当前 mcta/__init__.py 一致；file:// 打开或 fetch 失败时 -v 仍显示正确版本 */
-    let VERSION = 'McTa (Meta Crystal Toolkit & Analysis) 0.1.0';
+    let VERSION = 'McTa (Meta Crystal Toolkit & Analysis) 0.1.1';
 
     /* 版本号以 mcta/__init__.py 为准；站点与包同根目录时可直接读取 */
     fetch('mcta/__init__.py').then(function (r) {
@@ -2320,7 +2328,7 @@ options:
   -d, --run-dir PATH    本地模式为运行目录（默认当前目录）；远程模式为服务器目录
   -R, --ssh u@h [ ...]  远程模式；配合 -P 或 -c 时把远端网页服务转回本地端口
   -i, --ident KEY       配合 -R：指定 SSH 私钥文件；默认使用 ssh-agent 与 ~/.ssh 下的密钥
-  -P, --rmt-port PORT   配合 -R：远端端口，转回本地 -p；远端只监听回环地址，强制启用 token
+  -P, --rmt-port PORT   配合 -R：远端端口，转回本地 -p；远端只监听回环地址，默认启用 token（可加 -N 关闭）
   -D, --dept [ [ ...]]  配合 -R：共享本机网络给远端；可跟 （远端、本地），默认 9069
   -N, --no-token        不启用 token 鉴权（需输入 yes 确认），直接用地址和端口访问
   -L, --host HOST       监听地址，默认 127.0.0.1；对外监听（如 0.0.0.0）需输入 yes 确认
@@ -2629,7 +2637,7 @@ options:
   -d, --run-dir PATH    local: run directory (default current directory); remote: directory on the server
   -R, --ssh u@h [ ...]  remote mode; with -P or -c, forward the remote web service to a local port
   -i, --ident KEY       with -R: SSH private key file (default: ssh-agent and ~/.ssh keys)
-  -P, --rmt-port PORT   with -R: remote port forwarded to local -p; remote listens on loopback only, token mandatory
+  -P, --rmt-port PORT   with -R: remote port forwarded to local -p; remote listens on loopback only, token enabled by default (add -N to disable)
   -D, --dept [ [ ...]]  with -R: share the local network with the remote host; optional (remote, local) ports, default 9069
   -N, --no-token        disable token auth (requires typing yes), access by address and port only
   -L, --host HOST       bind address, default 127.0.0.1; non-loopback binding (e.g. 0.0.0.0) requires typing yes
@@ -2691,7 +2699,7 @@ options:
     const FILE_TEXT = {
       '/home/demo/mcta/README.md': ['# mcta', '', 'McTa (Meta Crystal Toolkit & Analysis).', '', 'pip install mcta', 'mt -h'],
       '/home/demo/mcta/pyproject.toml': ['[build-system]', 'requires = ["setuptools>=77", "wheel"]', '', '[project]', 'name = "mcta"', 'requires-python = ">=3.9"', 'dynamic = ["version"]'],
-      '/home/demo/mcta/mcta/__init__.py': ['"""McTa —— Meta Crystal Toolkit & Analysis"""', '', '__version__ = "0.1.0"', '', '', 'def version_string() -> str:', '    """统一的 -V 输出格式。"""'],
+      '/home/demo/mcta/mcta/__init__.py': ['"""McTa —— Meta Crystal Toolkit & Analysis"""', '', '__version__ = "0.1.1"', '', '', 'def version_string() -> str:', '    """统一的 -V 输出格式。"""'],
       '/home/demo/mcta/mcta/server/_cli.py': ['"""mt.server：CLI、进程管理与服务入口"""', '', 'from mcta import version_string', 'from ._handlers import _Server, _make_handler', 'from ._structure import ( ... )', 'from ._terminal import ( ... )'],
       '/home/demo/mcta/mcta/server/_handlers.py': ['"""HTTP 路由、文件服务与内嵌页面（PAGE）"""', '', 'PAGE = """<!doctype html>..."""', '', 'class _Server(BaseHTTPRequestHandler):', '    def do_GET(self): ...'],
       '/home/demo/mcta/mcta/server/_remote.py': ['"""mt.server 的 SSH/SFTP 后端（-R/--ssh）"""', '', 'def parse_ssh_spec(parts): ...', 'def connect(spec, password=None): ...', 'class RemoteFS:', '    def list_entries(self, path): ...', 'class _RemoteTerminal:', '    def _open_channel(self): ...'],

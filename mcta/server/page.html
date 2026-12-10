@@ -336,9 +336,27 @@
     <div class="mol-pick-panel mol-add-panel hidden" id="molAddPanel" role="dialog" aria-label="增加原子">
       <div class="mol-pick-head">
         <p class="mol-pick-title" id="molAddTitle">增加原子</p>
-        <button id="molAddConfirm" class="mol-add-icon" type="button" title="添加原子" aria-label="添加原子">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-        </button>
+        <span class="mol-add-ops">
+          <span class="mol-dd mol-add-dd" data-direction="up">
+            <button id="molAddRingBtn" class="mol-add-icon mol-add-ring-btn" type="button" data-keep-content="1" title="添加碳环" aria-label="添加碳环" aria-haspopup="listbox">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2 19.6 7.6v8.8L12 20.8 4.4 16.4V7.6z"/><path d="M12 8.2v7.6"/></svg>
+              <span class="mol-dd-caret" aria-hidden="true">▲</span>
+            </button>
+            <ul class="mol-dd-menu mol-ring-menu" id="molAddRingMenu" role="listbox">
+              <li role="option" data-value="4"><svg class="mol-ring-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,4 20,12 12,20 4,12"/></svg><span>四元环</span></li>
+              <li role="option" data-value="5"><svg class="mol-ring-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,4 19.6,9.5 16.7,18.5 7.3,18.5 4.4,9.5"/></svg><span>五元环</span></li>
+              <li role="option" data-value="6"><svg class="mol-ring-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,4 18.9,8 18.9,16 12,20 5.1,16 5.1,8"/></svg><span>六元环</span></li>
+              <li role="option" data-value="7"><svg class="mol-ring-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,4 18.3,7 19.8,13.8 15.5,19.2 8.5,19.2 4.2,13.8 5.7,7"/></svg><span>七元环</span></li>
+              <li role="option" data-value="8"><svg class="mol-ring-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,4 17.7,6.3 20,12 17.7,17.7 12,20 6.3,17.7 4,12 6.3,6.3"/></svg><span>八元环</span></li>
+            </ul>
+          </span>
+          <button id="molAddBonded" class="mol-add-icon" type="button" title="添加键和原子（按价键规则）" aria-label="添加键和原子（按价键规则）">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="16.5" r="2.5"/><path d="M8.4 14.6 15.4 8.5M15.6 4.5v7M12.1 8h7"/></svg>
+          </button>
+          <button id="molAddConfirm" class="mol-add-icon" type="button" title="添加原子" aria-label="添加原子">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </span>
       </div>
       <div class="mol-add-row">
         <span>元素</span>
