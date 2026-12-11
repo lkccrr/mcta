@@ -57,6 +57,24 @@ _WEB_SESSIONS = {}
 _WEB_SESSIONS_LOCK = threading.Lock()
 _WEB_SESSION_TTL = 8.0
 
+# 列表阶段“能否以文本打开”探测缓存：目录轮询频繁，同一文件不该反复读盘/SFTP。
+# key 用路径+大小+修改时间，文件一改即失效；限长避免长期运行无限增长。
+_TEXT_LIKE_CACHE = {}
+_TEXT_LIKE_LOCK = threading.Lock()
+_TEXT_LIKE_MAX = 4096
+
+
+def _cached_text_like(key, probe):
+    with _TEXT_LIKE_LOCK:
+        if key in _TEXT_LIKE_CACHE:
+            return _TEXT_LIKE_CACHE[key]
+    value = probe()
+    with _TEXT_LIKE_LOCK:
+        if len(_TEXT_LIKE_CACHE) >= _TEXT_LIKE_MAX:
+            _TEXT_LIKE_CACHE.clear()
+        _TEXT_LIKE_CACHE[key] = value
+    return value
+
 
 def _touch_web_session(sid):
     with _WEB_SESSIONS_LOCK:
@@ -661,11 +679,22 @@ def _make_handler():
                 for item in listed:
                     child = Path(item["name"])
                     kind = "dir" if item["dir"] else _kind(child)
+                    # 普通文件在浏览阶段判断能否文本打开，供列表 hover 显示“文本”。
+                    text_like = False
+                    if kind == "file":
+                        ckey = ("remote", item["path"], item["size"], item.get("ts"))
+                        def _probe_r():
+                            try:
+                                return _decode(remote.sample_bytes(item["path"], item["size"] or 0)) is not None
+                            except Exception:  # noqa: BLE001 - 探测失败按非文本处理
+                                return False
+                        text_like = _cached_text_like(ckey, _probe_r)
                     rows.append((not item["dir"], item["name"].lower(), {
                         "name": item["name"],
                         "path": item["path"],
                         "dir": item["dir"],
                         "kind": kind,
+                        "textLike": text_like,
                         "symlink": bool(item.get("symlink")),
                         "mediaType": ("audio" if child.suffix.lower() in AUDIO_EXTS else "video")
                             if kind == "media" else None,
@@ -701,11 +730,25 @@ def _make_handler():
                             continue
                         child = Path(item.path)
                         kind = "dir" if is_dir else _kind(child)
+                        # 普通文件在浏览阶段判断能否文本打开，供列表 hover 显示“文本”。
+                        # 与 /api/file 用同一套 _decode 判定，避免列表与打开结果不一致。
+                        text_like = False
+                        if kind == "file":
+                            ckey = ("local", item.path, stat.st_size, stat.st_mtime)
+                            def _probe_l():
+                                try:
+                                    with open(item.path, "rb") as fh:
+                                        sample = fh.read(min(stat.st_size, 64 * 1024))
+                                    return _decode(sample) is not None
+                                except OSError:
+                                    return False
+                            text_like = _cached_text_like(ckey, _probe_l)
                         rows.append((not is_dir, item.name.lower(), {
                             "name": item.name,
                             "path": self._rel(child),
                             "dir": is_dir,
                             "kind": kind,
+                            "textLike": text_like,
                             "symlink": item.is_symlink(),
                             "mediaType": ("audio" if child.suffix.lower() in AUDIO_EXTS else "video")
                                 if kind == "media" else None,

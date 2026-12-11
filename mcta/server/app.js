@@ -112,11 +112,8 @@ const I18N = {
   "添加碳环": "Add carbon ring",
   "请点击原子以添加键和原子": "Click an atom to add a bond and an atom",
   "请点击原子或空白区域以添加碳环": "Click an atom or empty space to add a carbon ring",
-  "四元环": "4-membered ring",
-  "五元环": "5-membered ring",
-  "六元环": "6-membered ring",
-  "七元环": "7-membered ring",
-  "八元环": "8-membered ring",
+  "连续点击原子添加键和原子，Shift+点击或 Esc 结束": "Click atoms repeatedly to add bonds and atoms; Shift+click or Esc to finish",
+  "已退出连续添加": "Continuous add finished",
   "元素名或符号": "Element name or symbol",
   "元素": "Element",
   "符号或名称": "Symbol or name",
@@ -2109,8 +2106,10 @@ async function load(path, quiet) {
 
       // 类型标签不常驻，hover 时在大小前面显示。
       const ext = quickExt(entry.name);
-      // 纯文本类文件（与文件列表里的“文本”图标一致）显示“文本”，其余未知类型仍显示“文件”。
-      const isTextFile = FICON_EXT[ext] === "text" || entry.kind === "largeText";
+      // 只要能以文本方式打开就显示“文本”：优先用服务端列表阶段的探测结果
+      // （textLike 覆盖无扩展名/任意扩展名的文本，如 INCAR、.sh、.py），
+      // 老服务或未探测到时回退扩展名白名单。只有既非文本、也非上面各类可预览文件时才显示“文件”。
+      const isTextFile = entry.textLike === true || FICON_EXT[ext] === "text" || entry.kind === "largeText";
       const kindTag = entry.kind === "structure" ? "3D"
         : entry.kind === "pdf" ? tx("PDF")
         : entry.kind === "media" ? tx(entry.mediaType === "audio" ? "音频" : "视频")

@@ -962,6 +962,19 @@ done
         remote_log("remote_render", host=self.display, result="negative-cache-set",
                    detail=str(self._render_error)[:120])
 
+    def sample_bytes(self, remote, size, length=64 * 1024):
+        """在浏览通道读取文件头采样，供目录列表判断能否以文本打开。
+
+        只读前 length 字节且立即关闭句柄，不占用传输通道、不影响大文件传输。
+        读取失败返回 b''，调用方按“非文本”处理。
+        """
+        try:
+            with self._sftp_call("open", remote, "rb") as fh:
+                fh.seek(0)
+                return fh.read(min(int(size or 0), length))
+        except Exception:  # noqa: BLE001 - 权限/断线/缺文件都按非文本处理
+            return b""
+
     def open_remote(self, remote, mode="rb", size=0):
         """打开远端文件句柄；调用方负责关闭，不经过本地缓存。
 

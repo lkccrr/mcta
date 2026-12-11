@@ -737,10 +737,14 @@ function molDrawLineOverlay() {
         const t = ts[i];
         const x = a.x + (b.x - a.x) * t;
         const y = a.y + (b.y - a.y) * t;
-        const depth = molClipDepth(ca, cb, t);
-        // 把线宽的一半也算进遮挡判定， round 线帽边缘不会压到前方原子/键上。
-        if (grid.hit(x, y, depth, pad, line.key)) flush();
-        else run.push({ x: x, y: y });
+        // 选中键高亮始终置顶：跳过深度遮挡，保证重合键/被大球包住的短键也能看见。
+        // 测量线与晶胞线仍按深度判定，保持与 3D 场景一致的遮挡关系。
+        if (!line.noOcclude) {
+          const depth = molClipDepth(ca, cb, t);
+          // 把线宽的一半也算进遮挡判定，round 线帽边缘不会压到前方原子/键上。
+          if (grid.hit(x, y, depth, pad, line.key)) { flush(); continue; }
+        }
+        run.push({ x: x, y: y });
       }
       flush();
     }
@@ -2141,7 +2145,12 @@ function molRedoHistorySteps(n) {
   }
   return ok;
 }
-function molSelKey(model, index) { return String(model) + ":" + String(index); }
+function molSelKey(model, index) {
+  // 源帧原子与 3Dmol viewer 原子的主 model 都可能不带 model 字段（undefined）。
+  // 它们存 atomEdits/atomDeleted 时统一用 model 0，这里归一以免查表落空。
+  if (model === undefined || model === null) model = 0;
+  return String(model) + ":" + String(index);
+}
 function molAtomVisible(a) { return !!a && !MC.atomDeleted[molSelKey(a.model, a.index)]; }
 // 多帧模型下 selectedAtoms() 应返回当前帧，但旧版 3Dmol/自定义模型未必可靠；
 // 统一保留从 model.atoms（setFrame 会切换它）直接取当前帧的兜底路径。
@@ -2231,9 +2240,18 @@ function molAtomStyleSnapshot(a) {
 }
 function molRestoreSelectionStyles() {
   if (!MC.viewer || !MC.selectStyles) { MC.selectStyles = {}; return; }
+  // molSelKey 里的 model 来自 3Dmol 原子：画布点选时可能是 undefined 或对象，
+  // String(model) 得到 "undefined"/"[object Object]"，Number() 变 NaN，
+  // molCurrentAtom({model:NaN,...}) 找不到原子 → 取消选中后黄色放大样式残留、
+  // 反复选中还会把放大半径当基准越叠越大。改为按 index 在当前显示原子中定位。
+  const atoms = molAllCurrentAtoms() || [];
   Object.keys(MC.selectStyles).forEach(function (k) {
     const parts = k.split(":");
-    const a = molCurrentAtom({ model: Number(parts[0]), index: Number(parts[1]) });
+    const idx = Number(parts[parts.length - 1]);
+    let a = null;
+    for (let i = 0; i < atoms.length; i++) {
+      if (atoms[i].index === idx) { a = atoms[i]; break; }
+    }
     const orig = MC.selectStyles[k];
     if (a && orig) {
       try { MC.viewer.addStyle(molSelector(a), { sphere: { color: orig.color, radius: orig.radius } }); }
@@ -3515,37 +3533,97 @@ function molDisplayedElemAt(index) {
 }
 function molAtomDisplayPoint(index) {
   const a = molBaseAtom(index);
-  return a ? molAtomDisplayPos(a) : null;
+  if (!a) return null;
+  // 源帧原子没有 model 字段（undefined），直接传给 molAtomDisplayPos 会用
+  // "undefined:index" 查不到 atomEdits（键为 "0:index"），导致拖动/移动（未存档）
+  // 的位置不生效。补上 model:0 再取显示坐标。
+  return molAtomDisplayPos(a.model === undefined ? Object.assign({}, a, { model: 0 }) : a);
 }
+// 已有成键方向：以“当前显示”的原子和键为准，而不是源帧原始 bonds。
+// 只统计真正渲染出来的键（键级 > 0）且两端原子未被删除（含未存档的删除），
+// 端点用显示坐标（含 atomEdits 与超胞平移），这样未存档的编辑也立即生效。
 function molBondDirections(index) {
-  const a = molBaseAtom(index);
   const p = molAtomDisplayPoint(index);
-  if (!a || !p) return [];
+  if (!p) return [];
   const dirs = [];
-  (a.bonds || []).forEach(function (j) {
-    // 已删除（隐藏）的邻居不再占用方向，价态计算只按当前显示的原子。
-    if (MC.atomDeleted[molSelKey(0, j)]) return;
-    const b = molCurrentAtom({ model: 0, index: j });
-    if (!b || !molAtomVisible(b)) return;
-    dirs.push(molVecUnit(molVecSub(molAtomDisplayPos(b), p)));
+  molEachBond(function (bond, low, high) {
+    if (bond.model !== 0 || (bond.a !== index && bond.b !== index)) return;
+    if (!molAtomVisible(low) || !molAtomVisible(high)) return;
+    if (MC.atomDeleted[molSelKey(bond.model, bond.a)] ||
+        MC.atomDeleted[molSelKey(bond.model, bond.b)]) return;
+    const st = MC.bondStyles[molBondKey(bond)];
+    const order = molClampBondOrder(molBondOrderValue(st, bond, low, high));
+    if (order === 0 || order === null) return;  // 隐藏（键级 0）的键不占方向
+    const other = bond.a === index ? high : low;
+    // 用源帧原子的显示坐标：molEachBond 的 viewer 原子 model 为 undefined，
+    // 直接传给 molAtomDisplayPos 会用 "undefined:index" 查不到 atomEdits（键 "0:index"），
+    // 导致用户拖动（未存档）的位置不生效。molAtomDisplayPoint 走源帧+atomEdits，正确。
+    const op = molAtomDisplayPoint(other.index);
+    if (!op) return;
+    const d = molVecSub(op, p);
+    if (molVecLen(d) < 1e-6) return;
+    dirs.push(molVecUnit(d));
   });
   return dirs;
 }
-// 空闲方向：远离已有键方向的合力；没有键时固定沿 +X。
+// 空闲方向：在球面上选一个与所有已有键夹角都尽量接近“目标键角”的方向，
+// 目标角取已有键两两夹角的均值（保留中心原子的实际 sp2/sp3 几何），
+// 缺省按四面体角 109.47°。这样新增原子/键的方向符合已有成键规则，而不是简单反向。
 function molFreeDirection(index) {
   const dirs = molBondDirections(index);
-  let x = 0, y = 0, z = 0;
-  dirs.forEach(function (d) { x += d.x; y += d.y; z += d.z; });
-  const n = Math.sqrt(x * x + y * y + z * z);
-  if (!(n > 1e-6)) return { x: 1, y: 0, z: 0 };
-  return molVecUnit({ x: -x / n, y: -y / n, z: -z / n });
+  if (!dirs.length) return { x: 1, y: 0, z: 0 };
+  let target = 109.47, sum = 0, pairs = 0;
+  for (let i = 0; i < dirs.length; i++) {
+    for (let j = i + 1; j < dirs.length; j++) {
+      const dot = dirs[i].x * dirs[j].x + dirs[i].y * dirs[j].y + dirs[i].z * dirs[j].z;
+      sum += Math.acos(Math.max(-1, Math.min(1, dot))) * 180 / Math.PI;
+      pairs++;
+    }
+  }
+  if (pairs) target = Math.max(60, Math.min(150, sum / pairs));
+  const total = 1024, golden = Math.PI * (3 - Math.sqrt(5));
+  let best = null, bestErr = Infinity;
+  for (let i = 0; i < total; i++) {
+    const y = 1 - (i + 0.5) * 2 / total;
+    const rr = Math.sqrt(Math.max(0, 1 - y * y));
+    const th = golden * i;
+    const c = { x: Math.cos(th) * rr, y: y, z: Math.sin(th) * rr };
+    let err = 0;
+    for (let k = 0; k < dirs.length; k++) {
+      const dot = c.x * dirs[k].x + c.y * dirs[k].y + c.z * dirs[k].z;
+      const ang = Math.acos(Math.max(-1, Math.min(1, dot))) * 180 / Math.PI;
+      err += Math.abs(ang - target);
+    }
+    if (err < bestErr) { bestErr = err; best = c; }
+  }
+  return best || { x: 1, y: 0, z: 0 };
 }
 function molCovalentRadius(elem) {
   return MOL_ATOM_RADII[molElemKey(elem)] || 0.9;
 }
-// 斐波那契球面撒点：逐个挑与已有键、已放氢夹角最大的方向。
+// 斐波那契球面撒点：逐个挑与已有方向夹角最接近“理想键角”的方向。
+// 理想角按已有键+待加方向总数推断：4→四面体 109.47°，3→平面 120°，2→180°，
+// 其余取已有方向两两夹角均值（保留中心原子实际几何）。从零补 4 个氢会得到
+// 接近正四面体的分布，而不是旧算法那种相反/垂直的 180°/90°。
 function molSpreadDirections(existing, count) {
-  const total = Math.max(64, count * 16);
+  const used = (existing || []).slice();
+  const totalDirs = used.length + count;
+  let target;
+  if (totalDirs === 4) target = 109.47;
+  else if (totalDirs === 3) target = 120;
+  else if (totalDirs === 2) target = 180;
+  else {
+    let sum = 0, pairs = 0;
+    for (let i = 0; i < used.length; i++) {
+      for (let j = i + 1; j < used.length; j++) {
+        const dot = used[i].x * used[j].x + used[i].y * used[j].y + used[i].z * used[j].z;
+        sum += Math.acos(Math.max(-1, Math.min(1, dot))) * 180 / Math.PI;
+        pairs++;
+      }
+    }
+    target = pairs ? Math.max(60, Math.min(180, sum / pairs)) : 109.47;
+  }
+  const total = Math.max(1024, count * 256);
   const cand = [], golden = Math.PI * (3 - Math.sqrt(5));
   for (let i = 0; i < total; i++) {
     const y = 1 - (i + 0.5) * 2 / total;
@@ -3553,13 +3631,17 @@ function molSpreadDirections(existing, count) {
     const th = golden * i;
     cand.push({ x: Math.cos(th) * r, y: y, z: Math.sin(th) * r });
   }
-  const used = (existing || []).slice(), out = [];
+  const out = [];
   for (let k = 0; k < count; k++) {
-    let best = null, bestScore = -Infinity;
+    let best = null, bestErr = Infinity;
     cand.forEach(function (c) {
-      let score = 2;
-      used.forEach(function (d) { score = Math.min(score, -(c.x * d.x + c.y * d.y + c.z * d.z)); });
-      if (score > bestScore) { bestScore = score; best = c; }
+      let err = 0;
+      used.forEach(function (d) {
+        const dot = c.x * d.x + c.y * d.y + c.z * d.z;
+        const ang = Math.acos(Math.max(-1, Math.min(1, dot))) * 180 / Math.PI;
+        err += Math.abs(ang - target);
+      });
+      if (err < bestErr) { bestErr = err; best = c; }
     });
     if (!best) break;
     out.push(best); used.push(best);
@@ -4030,15 +4112,16 @@ function molScreenPointToModel(ev) {
 function molApplyPendingAddAt(ev) {
   const pending = molPendingAdd;
   if (!pending) return false;
-  molCancelPendingAdd();
   const atom = molPickAtomAt(ev);
   if (pending.kind === "bond") {
     if (!atom || !Number.isInteger(atom.index)) {
       toast(tx("请点击原子以添加键和原子"), true, $("molAddBonded"));
-      return false;
+      return false;  // 保持连续添加模式，等待下一次点击原子
     }
+    // 连续添加：成功后不退出，继续点击其它原子可不断添加，Shift+点击或 Esc 结束。
     return molAddBondedElement([atom.index]);
   }
+  molCancelPendingAdd();
   const opts = atom && Number.isInteger(atom.index)
     ? { anchorIndex: atom.index } : { center: molScreenPointToModel(ev) };
   return molAddCarbonRing(pending.size, opts);
@@ -4129,6 +4212,10 @@ function molAddBondHighlightLine(start, end, key) {
   if (!MC.viewer) return;
   MC.bondHighlightLines.push({
     start: start, end: end, key: key, radius: 0.075, color: "#ffcc00",
+    // 选中键的高亮属于交互反馈，需始终可见：不参与 3D 深度遮挡剔除。
+    // 周期结构中重合原子会产生完全重叠的键，且短键会被大原子球整体挡住，
+    // 若沿用测量线的遮挡逻辑，这些键即使选中也不显示黄线。
+    noOcclude: true,
     dashed: false, dashLength: 0.35, gapLength: 0.15
   });
 }
@@ -7117,6 +7204,13 @@ function molBindViewControls(host) {
     if (molPendingAdd) {
       ev.preventDefault(); ev.stopPropagation();
       MC.longPressHandled = true;
+      if (ev.shiftKey) {
+        // Shift+点击只退出连续添加模式，本次点击不做其它操作。
+        molCancelPendingAdd();
+        toast(tx("已退出连续添加"), false, $("molAddBonded"));
+        setTimeout(function () { MC.longPressHandled = false; }, 0);
+        return;
+      }
       pendingDown = { x: ev.clientX, y: ev.clientY };
       try { host.setPointerCapture(ev.pointerId); } catch (err) {}
       return;
@@ -7310,6 +7404,8 @@ async function openStructure(path, anchor) {
   molLoadAbort = controller;
   const mask = acquireMask("molView", "view:" + path);
   mask.dataset.dockTag = "3D";
+  // 标记浮窗归属的加载序号：新请求复用它时会更新，旧请求据此判断是否被接管。
+  mask.dataset.molLoadSeq = String(loadSeq);
   setMolArchiveEnabled(false);
   const loadBadge = $("molLoading");
   const cancelBtn = $("molCancelLoad");
@@ -7318,7 +7414,7 @@ async function openStructure(path, anchor) {
     cancelBtn.title = tx("取消加载");
     cancelBtn.setAttribute("aria-label", tx("取消加载"));
     cancelBtn.classList.remove("hidden");
-    cancelBtn.onclick = function () { cancelMolLoad(); toast(tx("已取消加载")); };
+    cancelBtn.onclick = function () { cancelMolLoad(); closeStructure(); toast(tx("已取消加载")); };
   }
   if (typeof $3Dmol === "undefined") {
     toast("3Dmol 资源未加载，无法显示结构", true, anchor);
@@ -7330,6 +7426,16 @@ async function openStructure(path, anchor) {
   }
   try {
     const host = $("molCanvas");
+    // 先弹出浮窗并显示“正在渲染…”，与数据下载/解析并行，避免小文件也要等
+    // 请求完成才出现窗口。仅当窗口此前隐藏时清理旧画面；复用已打开窗口时不打断。
+    if (mask.classList.contains("hidden")) {
+      if (MC.viewer) {
+        try { MC.viewer.clear(); } catch (err) { /* 忽略 */ }
+        MC.viewer = null;
+      }
+      molClearMolCanvas(host);
+      mask.classList.remove("hidden");
+    }
     let data = null;
     let partialTrajectory = false;
     let attempt = 0;
@@ -7536,7 +7642,19 @@ async function openStructure(path, anchor) {
   } catch (err) {
     if (loadBadge) loadBadge.classList.add("hidden");
     if (cancelBtn) cancelBtn.classList.add("hidden");
-    if (err && err.name === "AbortError") return;  // 被新请求取消，无需提示
+    if (err && err.name === "AbortError") {
+      // 被新请求取代：若本浮窗仍是本请求提前弹出、且未被新请求接管，就关掉它，
+      // 避免残留一个停在“正在渲染…”的空白窗口（取消按钮已自行 closeStructure）。
+      if (loadSeq !== molLoadSeq && mask.dataset.molLoadSeq === String(loadSeq) &&
+          !mask.classList.contains("hidden")) {
+        mask.classList.add("hidden");
+        if (activeMask === mask) {
+          activeMask = null;
+          if (!anyViewerOpen() && state.viewing) state.viewing = null;
+        }
+      }
+      return;
+    }
     if (loadSeq !== molLoadSeq) return;
     toast(err.message, true, anchor);
     closeStructure();
@@ -7815,7 +7933,7 @@ if (_rDrop) _rDrop.onclick = function (ev) {
       if (sels.length) { molCancelPendingAdd(); molAddBondedElement(); return; }
       molHideAddPanel();
       molSetPendingAdd("bond");
-      toast(tx("请点击原子以添加键和原子"), false, bonded);
+      toast(tx("连续点击原子添加键和原子，Shift+点击或 Esc 结束"), false, bonded);
     };
   }
   const ringBtn = $("molAddRingBtn"), ringMenu = $("molAddRingMenu");

@@ -1133,7 +1133,7 @@ mt.server -S</pre>
             <tr><td>顺 / 逆时针旋转</td><td>按“旋转轴”和“旋转角度”设定的轴向与步长转动视图。</td></tr>
             <tr><td>缩放比例 / 放大 / 缩小</td><td>设定每次点击放大或缩小的倍率。</td></tr>
             <tr><td>视角</td><td>在正交与透视投影之间切换。</td></tr>
-            <tr><td>选中原子 / 增加原子 / 清除选中</td><td>切换拾取模式、打开添加原子面板、清空当前选择。面板中的三个按钮依次按元素输入框添加原子、按价键规则添加键和元素原子、从菜单添加碳的四至八元环。添加键和原子时，若已有选中原子则直接添加，否则点击某个原子后添加；添加氢时按中心原子的剩余价态一次补满，其他元素仍只加一个；加环时，若已有选中原子则在该原子上连接碳环，否则点击原子或空白区域添加。新增原子与已有原子重叠或过近时会取消添加并提醒。</td></tr>
+            <tr><td>选中原子 / 增加原子 / 清除选中</td><td>切换拾取模式、打开添加原子面板、清空当前选择。面板中的三个按钮依次按元素输入框添加原子、按价键规则添加键和元素原子、从菜单添加碳的四至八元环。添加键和原子时，若已有选中原子则直接添加，否则进入连续添加模式，可持续点击不同原子添加，按 Shift+点击或 Esc 结束；新增原子/键的方向会参考已有成键方向，尽量符合键角规则；添加氢时按中心原子的剩余价态一次补满，其他元素仍只加一个；加环时，若已有选中原子则在该原子上连接碳环，否则点击原子或空白区域添加。新增原子与已有原子重叠或过近时会取消添加并提醒。</td></tr>
             <tr><td>测量模式</td><td>左键依次点选原子或键，测量距离与夹角。</td></tr>
             <tr><td>密度类型</td><td>密度文件含两组数据时，在浮窗右上角切换总电荷密度与自旋密度。</td></tr>
             <tr><td>帧播放</td><td>多帧轨迹的播放工具栏，可切首末帧、逐帧、正放或倒放，并调播放速度；在浮窗右上角。</td></tr>
@@ -1564,7 +1564,7 @@ mt.server -S</pre>
       "视角": "Projection",
       "在正交与透视投影之间切换。": "Switch between orthographic and perspective projection.",
       "选中原子 / 增加原子 / 清除选中": "Select atoms / Add atom / Clear selection",
-      "切换拾取模式、打开添加原子面板、清空当前选择。面板中的三个按钮依次按元素输入框添加原子、按价键规则添加键和元素原子、从菜单添加碳的四至八元环。添加键和原子时，若已有选中原子则直接添加，否则点击某个原子后添加；添加氢时按中心原子的剩余价态一次补满，其他元素仍只加一个；加环时，若已有选中原子则在该原子上连接碳环，否则点击原子或空白区域添加。新增原子与已有原子重叠或过近时会取消添加并提醒。": "Toggle pick mode, open the add-atom panel and clear the current selection. The panel has three buttons: add the element from the element field, add a bond and atom of that element by valence rules, and choose a 4- to 8-membered carbon ring from the menu. To add a bond and atom, existing selections are used immediately; otherwise, click an atom to add it. Hydrogen is added to fill all remaining valence of the center atom at once, while other elements still add only one atom. To add a ring, an existing selection is used as the attachment atom; otherwise, click an atom or empty space to place the ring. If a new atom overlaps or is too close to an existing atom, the addition is cancelled with a reminder.",
+      "切换拾取模式、打开添加原子面板、清空当前选择。面板中的三个按钮依次按元素输入框添加原子、按价键规则添加键和元素原子、从菜单添加碳的四至八元环。添加键和原子时，若已有选中原子则直接添加，否则进入连续添加模式，可持续点击不同原子添加，按 Shift+点击或 Esc 结束；新增原子/键的方向会参考已有成键方向，尽量符合键角规则；添加氢时按中心原子的剩余价态一次补满，其他元素仍只加一个；加环时，若已有选中原子则在该原子上连接碳环，否则点击原子或空白区域添加。新增原子与已有原子重叠或过近时会取消添加并提醒。": "Toggle pick mode, open the add-atom panel and clear the current selection. The panel has three buttons: add the element from the element field, add a bond and atom of that element by valence rules, and choose a 4- to 8-membered carbon ring from the menu. To add a bond and atom, existing selections are used immediately; otherwise, a continuous-add mode starts and you can keep clicking different atoms, finishing with Shift+click or Esc. The direction of each new atom and bond follows the existing bonding directions to approximate the proper bond angles. Hydrogen is added to fill all remaining valence of the center atom at once, while other elements still add only one atom. To add a ring, an existing selection is used as the attachment atom; otherwise, click an atom or empty space to place the ring. If a new atom overlaps or is too close to an existing atom, the addition is cancelled with a reminder.",
       "测量模式": "Measure mode",
       "左键依次点选原子或键，测量距离与夹角。": "Left-click atoms or bonds in turn to measure distances and angles.",
       "密度类型": "Density type",
@@ -2041,7 +2041,7 @@ mt.server -S</pre>
   -v, -V, --version     显示版本号（各子命令同样支持）`;
 
     /* 兜底值与当前 mcta/__init__.py 一致；file:// 打开或 fetch 失败时 -v 仍显示正确版本 */
-    let VERSION = 'McTa (Meta Crystal Toolkit & Analysis) 0.1.1';
+    let VERSION = 'McTa (Meta Crystal Toolkit & Analysis) 0.1.2';
 
     /* 版本号以 mcta/__init__.py 为准；站点与包同根目录时可直接读取 */
     fetch('mcta/__init__.py').then(function (r) {
@@ -2699,7 +2699,7 @@ options:
     const FILE_TEXT = {
       '/home/demo/mcta/README.md': ['# mcta', '', 'McTa (Meta Crystal Toolkit & Analysis).', '', 'pip install mcta', 'mt -h'],
       '/home/demo/mcta/pyproject.toml': ['[build-system]', 'requires = ["setuptools>=77", "wheel"]', '', '[project]', 'name = "mcta"', 'requires-python = ">=3.9"', 'dynamic = ["version"]'],
-      '/home/demo/mcta/mcta/__init__.py': ['"""McTa —— Meta Crystal Toolkit & Analysis"""', '', '__version__ = "0.1.1"', '', '', 'def version_string() -> str:', '    """统一的 -V 输出格式。"""'],
+      '/home/demo/mcta/mcta/__init__.py': ['"""McTa —— Meta Crystal Toolkit & Analysis"""', '', '__version__ = "0.1.2"', '', '', 'def version_string() -> str:', '    """统一的 -V 输出格式。"""'],
       '/home/demo/mcta/mcta/server/_cli.py': ['"""mt.server：CLI、进程管理与服务入口"""', '', 'from mcta import version_string', 'from ._handlers import _Server, _make_handler', 'from ._structure import ( ... )', 'from ._terminal import ( ... )'],
       '/home/demo/mcta/mcta/server/_handlers.py': ['"""HTTP 路由、文件服务与内嵌页面（PAGE）"""', '', 'PAGE = """<!doctype html>..."""', '', 'class _Server(BaseHTTPRequestHandler):', '    def do_GET(self): ...'],
       '/home/demo/mcta/mcta/server/_remote.py': ['"""mt.server 的 SSH/SFTP 后端（-R/--ssh）"""', '', 'def parse_ssh_spec(parts): ...', 'def connect(spec, password=None): ...', 'class RemoteFS:', '    def list_entries(self, path): ...', 'class _RemoteTerminal:', '    def _open_channel(self): ...'],
