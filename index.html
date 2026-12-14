@@ -940,10 +940,12 @@ mt.server -S</pre>
         <li><code>-v/-V/--version</code> 显示版本；<code>-h/--help</code> 显示帮助。</li>
         <li><code>-p/--port</code> 监听端口，默认 <code>9068</code>。</li>
         <li><code>-c/--socket</code> 启用 Unix socket 提供 HTTP（不监听 TCP），与 <code>-p</code> 互斥；配合 <code>-R</code> 时表示启用 Unix socket 转发，把远端网页服务转回本地端口。</li>
-        <li><code>-u/--u-path [PATH]</code> 指定 Unix socket 路径或文件名，本机、转发与远端渲染共用，默认 <code>~/.config/mcta/sock/mcta.sock</code>；只写文件名放到 <code>~/.config/mcta/sock</code>，路径不存在或不可用时回退到该目录，只有路径和文件名都正确才使用指定值。</li>
+        <li><code>-u/--u-path [PATH]</code> 指定 Unix socket 路径或文件名，本机、转发与远端渲染共用，默认 <code>~/.config/mcta/sock/mcta.sock</code>；只写文件名放到 <code>~/.config/mcta/sock</code>，路径不存在或不可用时回退到该目录，只有路径和文件名都正确才使用指定值；Windows 上忽略文件名前的路径，只取文件名放进该目录。</li>
+        <li>Windows 上 CPython 不提供 socket.AF_UNIX：本机 -c 优先使用 Winsock 原生 AF_UNIX，不可用时回退到仅本机可见的回环通道；socket 名仍用 -u 指定，-S -u 与 --status 用法不变。</li>
         <li><code>-d/--run-dir</code> 本地模式指定运行目录（页面起点），默认当前目录；远程模式指定服务器上的目录，路径无效则使用 SSH 默认目录。</li>
         <li><code>-R/--ssh SPEC</code> 通过 SSH/SFTP 浏览远程服务器，支持 <code>u@h:22</code>、<code>u@h 22</code>、<code>u h 22</code>、<code>h 22</code>、<code>h</code>；用户名默认本机用户、端口默认 22。SSH 端口写在 <code>-R</code> 里，<code>-p</code> 仍是网页端口。启动前先进行非交互探测，优先本地私钥；没有可用密钥或密钥认证失败时直接提示输入密码，不再询问 y/N，自动转前台、<code>getpass</code> 不回显，90 秒未输入超时或按 Ctrl+Z 结束进程，密码不写命令行/环境变量/日志（只在服务内存中保留用于自动重连）。运行时自动补回 <code>diffie-hellman-group14-sha1</code>、<code>diffie-hellman-group1-sha1</code>、<code>ssh-rsa</code>，paramiko 3/5 均可连接老服务器，无需降级；连接断开会自动重建 SSH/SFTP 与终端 shell。</li>
-        <li><code>-D/--dept [RPORT [LPORT]]</code> 配合 <code>-R</code> 使用 SSH 自带 SOCKS5 把本机网络共享给远端：本机 <code>ssh -D</code> 建立 SOCKS5（出口本机），再经 <code>ssh -R</code> 转发到远端回环端口。端口顺序为远端、本地，可跟 0/1/2 个数字，默认均为 <code>9069</code>；远端程序设置 <code>ALL_PROXY=socks5h://127.0.0.1:REMOTE_PORT</code> 即可走本机网络。</li>
+        <li><code>-P/--r-port [PORT]</code> 配合 <code>-R</code>：远端 mt.server 监听 TCP PORT，转回本地 <code>-p</code>；不带端口时用 <code>9071</code>；远端只监听回环地址，默认启用 token（可加 <code>-N</code> 关闭）。</li>
+        <li><code>-D/--dept [RPORT [LPORT]]</code> 配合 <code>-R</code> 使用 SSH 自带 SOCKS5 把本机网络共享给远端：本机 <code>ssh -D</code> 建立 SOCKS5（出口本机），再经 <code>ssh -R</code> 转发到远端回环端口。端口顺序为远端、本地，可跟 0/1/2 个数字，默认远端 <code>9070</code>、本地 <code>9069</code>；远端程序设置 <code>ALL_PROXY=socks5h://127.0.0.1:REMOTE_PORT</code> 即可走本机网络。</li>
         <li><code>-f/--serve</code> 在当前终端里直接运行服务（默认转入后台）；<code>-S/--stop</code> 停止后台服务，<code>-S -p 端口</code> 只停该端口，<code>-S -c</code> 只停全部 -c 服务，<code>-S --all</code> 停止当前用户所有端口与 Unix socket 的服务；<code>--status</code> 列出当前用户所有 mt.server 服务，并显示运行模式与网页连接数。</li>
         <li><code>-N/--no-token</code> 不启用 token 鉴权，直接用地址和端口访问；<code>-L/--host</code> 监听地址，默认只监听本机 <code>127.0.0.1</code>，也接受 <code>::1</code>、<code>::</code> 等 IPv6 地址。这两项都要在终端输入 <code>yes</code>/<code>YES</code> 才能启动，同时使用时需输入两次。</li>
         <li>软链接与上级目录不再限制在运行目录之内：软链接指向外部目录、路径中含 <code>..</code> 时，只要运行 mt.server 的用户对该目录或文件有系统权限，就能打开读取；权限不足时接口返回 403。</li>
@@ -1029,7 +1031,7 @@ mt.server -S</pre>
         远程服务器不必把网页端口对外开放。先在服务器上进入要浏览的目录运行 mt.server -p 9068，保持默认的 127.0.0.1 监听；再在本地计算机用 SSH 把远程的 9068 端口转发到本地的 9068，本地浏览器就能像访问本地服务一样打开页面。SSH 命令里要写远程登录用户名和 SSH 端口（示例 -p 22 user@remote，22 是 SSH 端口，不是网页端口）。链路全程走 SSH 加密通道，远程网页服务只监听回环地址。
       </p>
       <p style="margin:0 0 6px">
-        以上转发可以自动完成：使用 <code>mt.server -R user@host -P 9069 -p 9068</code>，远端 mt.server 只监听回环地址 9069，本地 9068 端口经 <code>ssh -L</code> 转发，<b>默认启用 token，可加 -N 关闭</b>；或使用 <code>mt.server -R user@host -c -p 9068</code>，远端只开 Unix socket（默认 <code>~/.config/mcta/sock/mcta.sock</code>，可用 <code>-u PATH</code> 或 <code>--u-path PATH</code> 改），token 可选，加 <code>-N</code> 则关闭。两种方式都会先在远端检测 mt.server，远端不写日志、输出全部回传本地；本地端口被占用或远端启动失败会报错退出，本地 Ctrl+C 结束时远端进程也会退出。启用 token 时由远端生成本地显示。
+        以上转发可以自动完成：使用 <code>mt.server -R user@host -P -p 9068</code>，远端 mt.server 只监听回环地址 9071，本地 9068 端口经 <code>ssh -L</code> 转发，<b>默认启用 token，可加 -N 关闭</b>；或使用 <code>mt.server -R user@host -c -p 9068</code>，远端只开 Unix socket（默认 <code>~/.config/mcta/sock/mcta.sock</code>，可用 <code>-u PATH</code> 或 <code>--u-path PATH</code> 改），token 可选，加 <code>-N</code> 则关闭。两种方式都会先在远端检测 mt.server，远端不写日志、输出全部回传本地；本地端口被占用或远端启动失败会报错退出，本地 Ctrl+C 结束时远端进程也会退出。启用 token 时由远端生成本地显示。
       </p>
       <figure class="card tunnel-card">
         <svg class="tunnel-fig" viewBox="0 0 720 280" role="img" aria-label="SSH 端口转发关系示意图">
@@ -1394,7 +1396,8 @@ mt.server -S</pre>
       "时表示启用 Unix socket 转发，把远端网页服务转回本地端口。": " enables Unix socket forwarding, bringing the remote web service back to a local port.",
       "指定 Unix socket 路径或文件名，本机、转发与远端渲染共用，默认": "Unix socket path or file name, shared by the local service, forwarding and remote rendering, default ",
       "；只写文件名放到": "; a bare file name is placed in ",
-      "，路径不存在或不可用时回退到该目录，只有路径和文件名都正确才使用指定值。": ", a missing or unusable directory falls back to that directory, and the given path is used only when both directory and file name are valid.",
+      "，路径不存在或不可用时回退到该目录，只有路径和文件名都正确才使用指定值；Windows 上忽略文件名前的路径，只取文件名放进该目录。": ", a missing or unusable directory falls back to that directory, and the given path is used only when both directory and file name are valid; on Windows the path before the file name is ignored and only the file name is placed in that directory.",
+      "Windows 上 CPython 不提供 socket.AF_UNIX：本机 -c 优先使用 Winsock 原生 AF_UNIX，不可用时回退到仅本机可见的回环通道；socket 名仍用 -u 指定，-S -u 与 --status 用法不变。": "CPython on Windows has no socket.AF_UNIX: local -c prefers native Winsock AF_UNIX and falls back to a local-only loopback endpoint when unavailable; the socket name is still set with -u, and -S -u / --status work as before.",
       "在当前终端里直接运行服务（默认转入后台）；": "run the service in the current terminal (background by default); ",
       "停止后台服务，": "stop the background service, ",
       "只停该端口，": "stops only that port, ",
@@ -1502,7 +1505,7 @@ mt.server -S</pre>
       "默认只监听回环地址；命令以当前用户权限执行，": "Listens on loopback only by default; commands run with the current user's privileges, so ",
       "请勿把带 token 的链接或端口暴露到外网": "never expose a token-bearing link or port to the internet",
       "以上转发可以自动完成：使用": "Forwarding can be automated: use ",
-      "，远端 mt.server 只监听回环地址 9069，本地 9068 端口经": ", the remote mt.server listens only on loopback port 9069 and local port 9068 is forwarded via ",
+      "，远端 mt.server 只监听回环地址 9071，本地 9068 端口经": ", the remote mt.server listens only on loopback port 9071 and local port 9068 is forwarded via ",
       "转发，": " to it, ",
       "默认启用 token，可加 -N 关闭": "token enabled by default; add -N to disable",
       "；或使用": "; or use ",
@@ -1511,9 +1514,14 @@ mt.server -S</pre>
       "改），token 可选，加": "); token is optional and adding ",
       "则关闭。两种方式都会先在远端检测 mt.server，远端不写日志、输出全部回传本地；本地端口被占用或远端启动失败会报错退出，本地 Ctrl+C 结束时远端进程也会退出。启用 token 时由远端生成本地显示。": " disables it. Both modes first check that remote mt.server exists, write no remote log and show all output locally; they fail with a clear error if the local port is busy or the remote service cannot start, and stop the remote process when the local tunnel exits with Ctrl+C. With token enabled it is generated on the remote host for local display.",
       "配合": "with ",
+      "：远端 mt.server 监听 TCP PORT，转回本地": ": the remote mt.server listens on TCP PORT, forwarded back to local ",
+      "；不带端口时用": "; use ",
+      "；远端只监听回环地址，默认启用 token（可加": "; the remote host listens on loopback only, with token enabled by default (add ",
+      " 关闭）。": " to disable).",
       "使用 SSH 自带 SOCKS5 把本机网络共享给远端：本机": "uses SSH's built-in SOCKS5 to share the local network with the remote host: a local ",
       "建立 SOCKS5（出口本机），再经": "opens SOCKS5 (exiting locally), then ",
-      "转发到远端回环端口。端口顺序为远端、本地，可跟 0/1/2 个数字，默认均为": "forwards it to a remote loopback port. Ports are given in the order remote, local; 0, 1 or 2 numbers may follow, both defaulting to ",
+      "转发到远端回环端口。端口顺序为远端、本地，可跟 0/1/2 个数字，默认远端": "forwards it to a remote loopback port. Ports are given in the order remote, local; 0, 1 or 2 numbers may follow, remote defaulting to ",
+      "、本地": ", local ",
       "；远端程序设置": "; on the remote host set ",
       "即可走本机网络。": " to use the local network.",
       "（缓存淘汰保护窗口秒数）、": "(recent-entry prune protection window in seconds), ",
@@ -2041,7 +2049,7 @@ mt.server -S</pre>
   -v, -V, --version     显示版本号（各子命令同样支持）`;
 
     /* 兜底值与当前 mcta/__init__.py 一致；file:// 打开或 fetch 失败时 -v 仍显示正确版本 */
-    let VERSION = 'McTa (Meta Crystal Toolkit & Analysis) 0.1.2';
+    let VERSION = 'McTa (Meta Crystal Toolkit & Analysis) 0.1.3';
 
     /* 版本号以 mcta/__init__.py 为准；站点与包同根目录时可直接读取 */
     fetch('mcta/__init__.py').then(function (r) {
@@ -2310,9 +2318,8 @@ mt.server -S</pre>
   server: `mt.server — 本地文件服务、结构查看与终端
 
 usage: mt.server [-v] [-h] [-p PORT] [-c] [-u [PATH]] [-f] [-o [PATH]]
-                 [-d PATH] [-R u@h [ ...]] [-i KEY] [-P PORT] [-D [ [ ...]]]
-                 [-N] [-L HOST] [-Y] [--status] [-S] [--all]
-                 [--no-hup]
+                 [-d PATH] [-R u@h [ ...]] [-i KEY] [-P [PORT]] [-D [ [ ...]]]
+                 [-N] [-L HOST] [-Y] [--status] [-S] [--all] [--no-hup]
 
 本地文件服务：浏览目录、编辑文本、查看图片，并提供 SSH 级终端。
 
@@ -2321,15 +2328,14 @@ options:
   -h, -H, --help        显示帮助并退出
   -p, --port PORT       监听端口，默认 9068；远程转发模式下为本地转发监听端口
   -c, --socket          启用 Unix socket：与 -p 互斥；配合 -R 启用转发；配合 -S 停止全部 -c 服务
-  -u, --u-path [PATH]   Unix socket 文件名，默认 ~/.config/mcta/sock/mcta.sock；配合 -S
-                        停止该服务
+  -u, --u-path [PATH]   Unix socket 文件名；Windows 忽略文件名前的路径；配合 -S 停止该服务
   -f, --serve           前台运行（在当前终端直接提供服务，不转入后台）
   -o, --log [PATH]      日志文件（默认不输出）；与 -f 同用时终端显示交互提示，启动/错误写日志
   -d, --run-dir PATH    本地模式为运行目录（默认当前目录）；远程模式为服务器目录
   -R, --ssh u@h [ ...]  远程模式；配合 -P 或 -c 时把远端网页服务转回本地端口
   -i, --ident KEY       配合 -R：指定 SSH 私钥文件；默认使用 ssh-agent 与 ~/.ssh 下的密钥
-  -P, --rmt-port PORT   配合 -R：远端端口，转回本地 -p；远端只监听回环地址，默认启用 token（可加 -N 关闭）
-  -D, --dept [ [ ...]]  配合 -R：共享本机网络给远端；可跟 （远端、本地），默认 9069
+  -P, --r-port [PORT]   配合 -R：远端端口转回本地；默认 9071；远端只监听回环地址，默认启用 token
+  -D, --dept [ [ ...]]  配合 -R：共享本机网络给远端；可跟 （默认远端 9070、本地 9069）
   -N, --no-token        不启用 token 鉴权（需输入 yes 确认），直接用地址和端口访问
   -L, --host HOST       监听地址，默认 127.0.0.1；对外监听（如 0.0.0.0）需输入 yes 确认
   -Y, --yes             跳过危险启动选项的输入确认（配合 -L 非回环地址或 -N 使用）
@@ -2619,9 +2625,8 @@ options:
   server: `mt.server — local file service, structure viewer and terminal
 
 usage: mt.server [-v] [-h] [-p PORT] [-c] [-u [PATH]] [-f] [-o [PATH]]
-                 [-d PATH] [-R u@h [ ...]] [-i KEY] [-P PORT] [-D [ [ ...]]]
-                 [-N] [-L HOST] [-Y] [--status] [-S] [--all]
-                 [--no-hup]
+                 [-d PATH] [-R u@h [ ...]] [-i KEY] [-P [PORT]] [-D [ [ ...]]]
+                 [-N] [-L HOST] [-Y] [--status] [-S] [--all] [--no-hup]
 
 Local file service: browse directories, edit text, view images, and provide an SSH-level terminal.
 
@@ -2630,15 +2635,14 @@ options:
   -h, -H, --help        show help and exit
   -p, --port PORT       listening port, default 9068; local forward listen port in remote forward mode
   -c, --socket          enable Unix socket: exclusive with -p; with -R enable forwarding; with -S stop all -c services
-  -u, --u-path [PATH]   Unix socket file name, default ~/.config/mcta/sock/mcta.sock; with -S
-                        stop that service
+  -u, --u-path [PATH]   Unix socket file name; on Windows the path before the file name is ignored; with -S stop that service
   -f, --serve           run in the foreground (serve directly in the current terminal)
   -o, --log [PATH]      log file (none by default); with -f, the terminal keeps interactive prompts while startup/errors go to the log
   -d, --run-dir PATH    local: run directory (default current directory); remote: directory on the server
   -R, --ssh u@h [ ...]  remote mode; with -P or -c, forward the remote web service to a local port
   -i, --ident KEY       with -R: SSH private key file (default: ssh-agent and ~/.ssh keys)
-  -P, --rmt-port PORT   with -R: remote port forwarded to local -p; remote listens on loopback only, token enabled by default (add -N to disable)
-  -D, --dept [ [ ...]]  with -R: share the local network with the remote host; optional (remote, local) ports, default 9069
+  -P, --r-port [PORT]   with -R: remote port forwarded back to local; default 9071; remote listens on loopback only, token enabled by default
+  -D, --dept [ [ ...]]  with -R: share the local network with the remote host; optional (default remote 9070, local 9069)
   -N, --no-token        disable token auth (requires typing yes), access by address and port only
   -L, --host HOST       bind address, default 127.0.0.1; non-loopback binding (e.g. 0.0.0.0) requires typing yes
   -Y, --yes             skip confirmation for risky options (with non-loopback -L or -N)
@@ -2699,7 +2703,7 @@ options:
     const FILE_TEXT = {
       '/home/demo/mcta/README.md': ['# mcta', '', 'McTa (Meta Crystal Toolkit & Analysis).', '', 'pip install mcta', 'mt -h'],
       '/home/demo/mcta/pyproject.toml': ['[build-system]', 'requires = ["setuptools>=77", "wheel"]', '', '[project]', 'name = "mcta"', 'requires-python = ">=3.9"', 'dynamic = ["version"]'],
-      '/home/demo/mcta/mcta/__init__.py': ['"""McTa —— Meta Crystal Toolkit & Analysis"""', '', '__version__ = "0.1.2"', '', '', 'def version_string() -> str:', '    """统一的 -V 输出格式。"""'],
+      '/home/demo/mcta/mcta/__init__.py': ['"""McTa —— Meta Crystal Toolkit & Analysis"""', '', '__version__ = "0.1.3"', '', '', 'def version_string() -> str:', '    """统一的 -V 输出格式。"""'],
       '/home/demo/mcta/mcta/server/_cli.py': ['"""mt.server：CLI、进程管理与服务入口"""', '', 'from mcta import version_string', 'from ._handlers import _Server, _make_handler', 'from ._structure import ( ... )', 'from ._terminal import ( ... )'],
       '/home/demo/mcta/mcta/server/_handlers.py': ['"""HTTP 路由、文件服务与内嵌页面（PAGE）"""', '', 'PAGE = """<!doctype html>..."""', '', 'class _Server(BaseHTTPRequestHandler):', '    def do_GET(self): ...'],
       '/home/demo/mcta/mcta/server/_remote.py': ['"""mt.server 的 SSH/SFTP 后端（-R/--ssh）"""', '', 'def parse_ssh_spec(parts): ...', 'def connect(spec, password=None): ...', 'class RemoteFS:', '    def list_entries(self, path): ...', 'class _RemoteTerminal:', '    def _open_channel(self): ...'],

@@ -4,12 +4,14 @@
     mt.server -p 8080          指定端口
     mt.server -c|--socket      启用 Unix socket 提供 HTTP（不监听 TCP），-S -c 可停止全部 -c 服务
     mt.server -u|--u-path [PATH] Unix socket 路径或文件名，本机/转发/远端渲染默认 ~/.config/mcta/sock/mcta.sock
+    Windows 上 CPython 不提供 socket.AF_UNIX：本机 -c 优先使用 Winsock 原生 AF_UNIX，
+    不可用时回退到仅本机可见的回环通道；-u 只取文件名并放入默认目录，-S -u、--status 用法不变。
     mt.server -f               在当前终端直接运行，Ctrl+C 停止
     mt.server -L 0.0.0.0       监听所有网卡（需输入 yes 确认，会打印安全警告）
     mt.server -N               不启用 token（需输入 yes 确认）
     mt.server -o [PATH]        输出日志文件（默认不写，同名文件覆盖）
     mt.server -R user@host:22  通过 SSH/SFTP 浏览远程服务器（用户/端口可省，默认本机用户名/22）
-    mt.server -R host -P 9069  远端 mt.server 监听 TCP 9069，经 ssh -L 转回本地 -p（默认 token，可加 -N 关闭）
+    mt.server -R host -P 9071  远端 mt.server 监听 TCP 9071（不带端口时用默认值），经 ssh -L 转回本地 -p（默认 token，可加 -N 关闭）
     mt.server -R host -c       远端 mt.server 只开 Unix socket，经 ssh -L 转回本地 -p（token 可选）
                                路径用 -u/--u-path 指定，默认 ~/.config/mcta/sock/mcta.sock
     mt.server -S               停止后台服务：默认停 9068 端口与全部 -c Unix socket 服务
@@ -48,7 +50,7 @@ MT_REMOTE_RENDER_MIN_MB 改阈值（默认 8 MB）。
 终端、目录浏览、上传、下载仍走原来的四条通道，不受影响。
 
 -R 还可直接把远端 mt.server 的网页服务转回本地 -p 端口（本地不再起文件服务）：
-`-R ... -P PORT` 让远端只监听 127.0.0.1:PORT，必须带 token；`-R ... -c [-u|--u-path PATH]`
+`-R ... -P [PORT]` 让远端只监听 127.0.0.1:PORT（PORT 默认 9071），必须带 token；`-R ... -c [-u|--u-path PATH]`
 让远端只监听 Unix socket，token 可选。两者都会先检测远端 mt.server，远端不写日志，
 stdout/stderr 全部回传本地显示；本地端口被占用或远端启动失败会报错退出，Ctrl+C 终止时
 远端进程随 SSH 会话一起结束。token 由远端生成并在本地显示，可用于打开转发后的地址。
@@ -79,9 +81,10 @@ from pathlib import Path
 
 from mcta import version_string
 
+from . import _unixsock
 from ._handlers import _Server, _UnixServer, _make_handler
 from ._remote import (
-    DEFAULT_UNIX_SOCKET, DEFAULT_SOCKS_PORT,
+    DEFAULT_UNIX_SOCKET,
     SOCKS_PORTS_ENV, SSH_SPEC_ENV, RemoteError,
     RemoteFS, RemoteForwardChannel, RemoteSSH, SocksShare, cache_size_warning,
     check as check_ssh, parse_ssh_spec, remote_log,
@@ -100,6 +103,10 @@ from ._terminal import (
 )
 
 DEFAULT_PORT = 9068
+# -P 不带端口时的远端转发端口；-D 不带端口时的远端/本地 SOCKS5 端口。
+DEFAULT_REMOTE_PORT = 9071
+DEFAULT_SOCKS_REMOTE_PORT = 9070
+DEFAULT_SOCKS_LOCAL_PORT = 9069
 FORWARD_ENV = "MCTA_SERVER_FORWARD_CONF"
 
 # --status 服务列显示的运行模式
@@ -119,15 +126,20 @@ def _socket_spec(value, dir_ok=None):
     """把 -u 的取值规范成 Unix socket 路径（保留 ~ 写法供远端展开）。
 
     没有值或文件名不合法时用默认路径；只写文件名放进 ~/.config/mcta/sock；
-    写了目录但目录不可用时也回退到该默认目录；只有文件名与目录都合法时才
-    使用指定路径。dir_ok(目录) 返回该目录是否可用。
+    Windows 上忽略文件名前的路径（含盘符/UNC），一律放进该默认目录；
+    POSIX 上写了目录但目录不可用时也回退到该默认目录；只有文件名与目录都
+    合法时才使用指定路径。dir_ok(目录) 返回该目录是否可用。
     """
     raw = str(value or "").strip().replace("\\", "/")
     if not raw or raw.endswith("/"):
         return DEFAULT_UNIX_SOCKET
     name = raw.rsplit("/", 1)[-1]
+    if os.name == "nt" and ":" in name:
+        name = name.rsplit(":", 1)[-1]
     if not name or name in (".", "..") or "\x00" in name:
         return DEFAULT_UNIX_SOCKET
+    if os.name == "nt":
+        return DEFAULT_SOCKET_DIR + "/" + name
     parent = raw.rsplit("/", 1)[0] if "/" in raw else ""
     if not parent or parent == ".":
         return DEFAULT_SOCKET_DIR + "/" + name
@@ -270,21 +282,7 @@ def _read_pid(path):
 
 def _socket_in_use(socket_path):
     """Unix socket 是否正在被监听；不存在或只是残留文件返回 False。"""
-    if os.name == "nt":
-        return False
-    path = str(Path(socket_path).expanduser())
-    try:
-        if not stat.S_ISSOCK(os.stat(path).st_mode):
-            return False
-    except OSError:
-        return False
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.settimeout(0.3)
-            sock.connect(path)
-        return True
-    except OSError:
-        return False
+    return _unixsock.in_use(socket_path)
 
 
 def _log_path(port):
@@ -369,6 +367,18 @@ def _listen_note(host):
         host or "0.0.0.0", _shown_host(host))
 
 
+def _banner_mode(label, token):
+    """启动横幅的模式行：把 token 状态并入模式，不再单独占一行。"""
+    return "  模式    %s（token %s）" % (label, "关闭" if not token else "启用")
+
+
+def _remote_suffix(mode, remote_port, remote_socket):
+    """转发横幅里跟在“远端”行后的括号说明。"""
+    if mode == "tcp":
+        return "（远端端口 %d）" % remote_port
+    return "（socket %s）" % remote_socket
+
+
 def _probe(host, port, token, timeout=0.6):
     url = "http://%s/api/info" % _authority(host, port)
     if token:
@@ -382,13 +392,8 @@ def _probe(host, port, token, timeout=0.6):
 
 def _probe_socket(socket_path, token, timeout=0.6):
     """通过 Unix socket 探测 /api/info，返回与 _probe 一致的信息。"""
-    if os.name == "nt":
-        return None
-    path = str(Path(socket_path).expanduser())
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.settimeout(timeout)
-            sock.connect(path)
+        with _unixsock.connect(socket_path, timeout=timeout) as sock:
             query = "/api/info" + ("?t=" + token if token else "")
             sock.sendall(("GET %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
                           % query).encode())
@@ -541,12 +546,9 @@ def _install_signal_cleanup(port):
 
 def _install_socket_cleanup(httpd, pid_file):
     """Unix socket 模式：进程退出（含 SIGTERM/SIGHUP）时清理 socket 与 PID 文件。"""
-    if os.name == "nt":
-        return
-
     no_hup = os.environ.get(NOHUP_ENV, "") == "1"
 
-    def handler(_signum, _frame):
+    def cleanup():
         try:
             httpd.unlink_socket()
         except OSError:
@@ -557,10 +559,19 @@ def _install_socket_cleanup(httpd, pid_file):
                 pid_file.unlink(missing_ok=True)
         except OSError:
             pass
+
+    # Windows 没有 SIGHUP；用 atexit 覆盖正常退出，SIGTERM 可用时再补一层。
+    if os.name == "nt":
+        atexit.register(cleanup)
+        sigs = (signal.SIGTERM,)
+    else:
+        sigs = (signal.SIGTERM,) if no_hup else (signal.SIGHUP, signal.SIGTERM)
+
+    def handler(_signum, _frame):
+        cleanup()
         _close_remote_resources()
         os._exit(0)
 
-    sigs = (signal.SIGTERM,) if no_hup else (signal.SIGHUP, signal.SIGTERM)
     for sig in sigs:
         try:
             signal.signal(sig, handler)
@@ -634,16 +645,13 @@ def _start_forward_background(conf, port, log=None, no_hup=False):
     })
     print("McTa 远程转发服务已在后台启动")
     print("  地址    " + info["url"])
-    print("  远端    " + info["display"])
+    print("  远端    " + info["display"] + _remote_suffix(
+        conf["mode"], conf.get("remote_port"), info.get("remote_socket")))
     print("  模式    %s" % ("TCP 端口转发（token %s）" % ("关闭" if conf.get("no_token") else "启用")
                             if conf["mode"] == "tcp"
                             else "Unix socket 转发（token %s）"
                             % ("关闭" if conf.get("no_token") else "远端生成")))
-    if conf["mode"] == "tcp":
-        print("  远端端口 %d" % conf["remote_port"])
-    else:
-        print("  远端 socket " + info["remote_socket"])
-    print("  本地端口 %d" % port)
+    print("  目录    " + str(conf.get("directory", "/")))
     if conf.get("socks_ports"):
         sp = conf["socks_ports"]
         print("  SOCKS5  远端 %d → 本地 %d（出口本地网络）" % (sp[0], sp[1]))
@@ -731,32 +739,36 @@ def _serve(host, port, token, socket_path=None):
     _start_terminal_watch(httpd)
     out, _err = _term_streams()
     print("McTa 文件服务", file=out, flush=True)
+    mode_label = "远程本地渲染" if remote is not None else "本地文件服务"
     if socket_path:
         print("  Unix    " + str(Path(socket_path).expanduser()), file=out, flush=True)
-        print("  网络    不监听 TCP 端口（SSH 22 除外）", file=out, flush=True)
+        if remote is not None:
+            print("  缓存    " + str(remote.cache_root), file=out, flush=True)
+        print(_banner_mode(mode_label, token), file=out, flush=True)
+        if os.name == "nt" and getattr(httpd._listener, "backend", "") == "loopback":
+            print("  网络    Windows 回环回退（仅本机；不占用固定端口）", file=out, flush=True)
+        else:
+            print("  网络    不监听 TCP 端口（SSH 22 除外）", file=out, flush=True)
     else:
         print("  地址    " + _url(host, port, token), file=out, flush=True)
+        if remote is not None:
+            print("  缓存    " + str(remote.cache_root), file=out, flush=True)
+        print(_banner_mode(mode_label, token), file=out, flush=True)
         note = _listen_note(host)
         if note:
             print(note, file=out, flush=True)
     if remote is not None:
-        print("  远程    " + remote.display + "（" + remote.auth + "）", file=out, flush=True)
-        print("  远程目录 " + remote.root, file=out, flush=True)
         render_ch = _CONF.get("remote_render")
-        if render_ch is not None:
-            print("  远端 socket " + str(render_ch.remote_socket), file=out, flush=True)
-        else:
-            print("  远端 socket 未启动，切换为SFTP", file=out, flush=True)
-        print("  本地缓存 " + str(remote.cache_root), file=out, flush=True)
+        suffix = ("（socket %s）" % render_ch.remote_socket if render_ch is not None
+                  else "（socket 未启动，切换为SFTP）")
+        print("  远端    " + remote.display + suffix, file=out, flush=True)
+        print("  目录    " + remote.root, file=out, flush=True)
     else:
-        print("  运行目录 " + str(Path(_CONF["start"]).resolve()), file=out, flush=True)
+        print("  目录    " + str(Path(_CONF["start"]).resolve()), file=out, flush=True)
     if _CONF.get("socks_share"):
         share = _CONF["socks_share"]
         print("  SOCKS5  远端 %d → 本地 %d（出口本地网络）"
               % (share.remote_port, share.local_port), file=out, flush=True)
-    print("  账户    " + _CONF["user"], file=out, flush=True)
-    print("  token   " + ("未启用（-N：直接凭地址和端口访问）" if not token
-                          else "每次启动随机生成，重启后旧链接失效"), file=out, flush=True)
     if token and socket_path:
         # Unix socket 模式没有带 token 的 URL；直接打印 token 供本地转发等工具读取。
         print("  token值  " + token, file=out, flush=True)
@@ -849,17 +861,15 @@ def _serve_forward(port):
     out, _err = _term_streams()
     print("McTa 远程转发服务", file=out, flush=True)
     print("  地址    " + channel.url, file=out, flush=True)
-    print("  远端    %s" % spec["display"], file=out, flush=True)
+    print("  远端    %s%s" % (spec["display"], _remote_suffix(
+        conf["mode"], conf.get("remote_port"), channel.remote_socket)),
+        file=out, flush=True)
     print("  模式    %s" % ("TCP 端口转发（token %s）" % ("关闭" if conf.get("no_token") else "启用")
                             if conf["mode"] == "tcp"
                             else "Unix socket 转发（token %s）"
                             % ("关闭" if conf.get("no_token") else "远端生成")),
           file=out, flush=True)
-    if conf["mode"] == "tcp":
-        print("  远端端口 %d" % conf["remote_port"], file=out, flush=True)
-    else:
-        print("  远端 socket " + channel.remote_socket, file=out, flush=True)
-    print("  本地端口 %d" % port, file=out, flush=True)
+    print("  目录    " + channel.directory, file=out, flush=True)
     if socks:
         print("  SOCKS5  远端 %d → 本地 %d（出口本地网络）" % (socks[0], socks[1]),
               file=out, flush=True)
@@ -943,31 +953,30 @@ def _start_background(host, port, token, log=None, no_hup=False,
                 else _probe(host, port, token, timeout=0.5))
         if info:
             print("McTa 文件服务已在后台启动")
+            mode_label = "远程本地渲染" if info.get("remote") else "本地文件服务"
             if socket_path:
                 print("  Unix    " + str(Path(socket_path).expanduser()))
+                if info.get("remote"):
+                    print("  缓存    " + str(info.get("cacheRoot") or ""))
             else:
                 print("  地址    " + _url(host, port, token))
+                if info.get("remote"):
+                    print("  缓存    " + str(info.get("cacheRoot") or ""))
                 note = _listen_note(host)
                 if note:
                     print(note)
+            print(_banner_mode(mode_label, token))
             if info.get("remote"):
-                print("  远程    " + str(info.get("remoteHost") or ""))
-                print("  远程目录 " + str(info.get("remoteRoot") or ""))
-                if info.get("remoteSocket"):
-                    print("  远端 socket " + str(info["remoteSocket"]))
-                else:
-                    print("  远端 socket 未启动，切换为SFTP")
-                print("  本地缓存 " + str(info.get("cacheRoot") or ""))
+                suffix = ("（socket %s）" % info["remoteSocket"] if info.get("remoteSocket")
+                          else "（socket 未启动，切换为SFTP）")
+                print("  远端    " + str(info.get("remoteHost") or "") + suffix)
+                print("  目录    " + str(info.get("remoteRoot") or ""))
             else:
-                print("  运行目录 " + info["root"])
+                print("  目录    " + info["root"])
             if socks_ports:
                 print("  SOCKS5  远端 %d → 本地 %d（出口本地网络）" % socks_ports)
-            print("  账户    " + str(info["user"]))
             if socket_path and token:
-                print("  token   " + token)
-            else:
-                print("  token   " + ("未启用（-N：直接访问）" if not token
-                                      else "每次启动随机生成，重启后旧链接失效"))
+                print("  token值  " + token)
             print("  进程    %d" % proc.pid)
             # 端口模式用 -S -p 精确停止本实例；Unix socket 用 -S -c 停止全部 -c 服务。
             stop_hint = ("mt.server -S -p %d" % port) if not socket_path else (
@@ -1081,6 +1090,17 @@ def _pid_is_socket_server(pid):
     return any(a in args for a in (b"--socket", b"-c", b"-u", b"--u-path"))
 
 
+def _cleanup_stopped_socket(sock_path):
+    """服务停止后清掉 socket 文件/标记；仍在监听时不动，避免误删新服务。"""
+    if not sock_path:
+        return
+    try:
+        if not _unixsock.in_use(sock_path):
+            _unixsock.unlink(sock_path)
+    except OSError:
+        pass
+
+
 def _stop_pidfile(path, port):
     """终止一条 PID 记录对应的后台服务；返回 (找到记录, 返回码)。"""
     if not path.exists():
@@ -1092,6 +1112,7 @@ def _stop_pidfile(path, port):
         return True, 2
     if not _pid_alive(pid) or not _pid_is_server(pid):
         path.unlink(missing_ok=True)
+        _cleanup_stopped_socket(_sock)
         if port is None:
             print("Unix socket 上的服务已不在运行（进程 %d），已清理记录。" % pid)
         else:
@@ -1101,6 +1122,7 @@ def _stop_pidfile(path, port):
         print("停止失败：进程 %d 无法终止。" % pid, file=sys.stderr)
         return True, 1
     path.unlink(missing_ok=True)
+    _cleanup_stopped_socket(_sock)
     if port is None:
         print("已停止 Unix socket 上的服务（进程 %d）。" % pid)
     else:
@@ -1334,7 +1356,7 @@ def main(argv=None):
                           help="启用 Unix socket：与 -p 互斥；配合 -R 启用转发；配合 -S 停止全部 -c 服务")
     parser.add_argument("-u", "--u-path", nargs="?", const="", default=None,
                           metavar="PATH",
-                          help="Unix socket 文件名，默认 " + DEFAULT_UNIX_SOCKET + "；配合 -S 停止该服务")
+                          help="Unix socket 文件名；Windows 忽略文件名前的路径；配合 -S 停止该服务")
     parser.add_argument("-f", "--serve", action="store_true",
                         help="前台运行（在当前终端直接提供服务，不转入后台）")
     parser.add_argument("-o", "--log", nargs="?", const="", default=None, metavar="PATH",
@@ -1346,11 +1368,14 @@ def main(argv=None):
                         help=("远程模式；配合 -P 或 -c 时把远端网页服务转回本地端口"))
     parser.add_argument("-i", "--ident", default=None, metavar="KEY",
                         help="配合 -R：指定 SSH 私钥文件；默认使用 ssh-agent 与 ~/.ssh 下的密钥")
-    parser.add_argument("-P", "--rmt-port", type=int, default=None, metavar="PORT",
-                        help="配合 -R：远端端口，转回本地 -p；远端只监听回环地址，默认启用 token")
+    parser.add_argument("-P", "--r-port", nargs="?", type=int,
+                        const=DEFAULT_REMOTE_PORT, default=None, metavar="PORT",
+                        help="配合 -R：远端端口转回本地；默认 %d；"
+                             "远端只监听回环地址，默认启用 token" % DEFAULT_REMOTE_PORT)
     parser.add_argument("-D", "--dept", nargs="*", default=None,
                         metavar=("", ""),
-                        help="配合 -R：共享本机网络给远端；可跟 （远端、本地），默认 %d" % DEFAULT_SOCKS_PORT)
+                        help="配合 -R：共享本机网络给远端；可跟 （默认远端 %d、本地 %d）"
+                             % (DEFAULT_SOCKS_REMOTE_PORT, DEFAULT_SOCKS_LOCAL_PORT))
     parser.add_argument("-N", "--no-token", action="store_true",
                         help="不启用 token 鉴权（需输入 yes 确认），直接用地址和端口访问")
     parser.add_argument("-L", "--host", default=DEFAULT_HOST, metavar="HOST",
@@ -1389,7 +1414,7 @@ def main(argv=None):
         return 2
     use_socket = bool(args.socket or args.u_path is not None)
     forward_mode = ""
-    if args.rmt_port is not None:
+    if args.r_port is not None:
         if not args.ssh:
             print("ERROR: -P 必须配合 -R 使用。", file=sys.stderr)
             return 2
@@ -1397,7 +1422,7 @@ def main(argv=None):
             print("ERROR: -P 与 --socket/--u-path 不能同时使用（均需 -R）。",
                   file=sys.stderr)
             return 2
-        if not 0 < args.rmt_port < 65536:
+        if not 0 < args.r_port < 65536:
             print("ERROR: -P 的远端端口需在 1–65535 之间。", file=sys.stderr)
             return 2
         forward_mode = "tcp"
@@ -1423,12 +1448,13 @@ def main(argv=None):
                 return 2
             values.append(value)
         if not values:
-            rport = lport = DEFAULT_SOCKS_PORT
+            rport = DEFAULT_SOCKS_REMOTE_PORT
+            lport = DEFAULT_SOCKS_LOCAL_PORT
         elif len(values) == 1:
             rport = lport = values[0]
         else:
             rport, lport = values
-        if forward_mode == "tcp" and rport == args.rmt_port:
+        if forward_mode == "tcp" and rport == args.r_port:
             print("ERROR: -D 的远端端口 %d 与 -P 冲突。" % rport, file=sys.stderr)
             return 2
         if lport == args.port:
@@ -1575,7 +1601,7 @@ def main(argv=None):
                 "identity": spec.get("identity", ""),
                 "server_cmd": [],
                 "mode": forward_mode,
-                "remote_port": args.rmt_port,
+                "remote_port": args.r_port,
                 "socket_path": remote_socket,
                 "directory": remote_fs.root,
                 "home": remote_fs.remote_home(),
@@ -1604,7 +1630,7 @@ def main(argv=None):
         server_cmd, _version = info
         channel = RemoteForwardChannel(
             spec, server_cmd, forward_mode, args.port,
-            remote_port=args.rmt_port,
+            remote_port=args.r_port,
             socket_path=remote_socket,
             directory=remote_fs.root, password=ssh_password,
             no_token=bool(no_token),
@@ -1635,16 +1661,14 @@ def main(argv=None):
         out, _err = _term_streams()
         print("McTa 远程转发服务", file=out, flush=True)
         print("  地址    " + channel.url, file=out, flush=True)
-        print("  远端    %s" % spec["display"], file=out, flush=True)
+        print("  远端    %s%s" % (spec["display"], _remote_suffix(
+            forward_mode, args.r_port, channel.remote_socket)),
+            file=out, flush=True)
         print("  模式    %s" % ("TCP 端口转发（token %s）" % ("关闭" if no_token else "启用")
                                 if forward_mode == "tcp"
                                 else "Unix socket 转发（token %s）" % ("关闭" if no_token else "远端生成")),
               file=out, flush=True)
-        if forward_mode == "tcp":
-            print("  远端端口 %d" % args.rmt_port, file=out, flush=True)
-        else:
-            print("  远端 socket " + channel.remote_socket, file=out, flush=True)
-        print("  本地端口 %d" % args.port, file=out, flush=True)
+        print("  目录    " + channel.directory, file=out, flush=True)
         if socks_ports:
             print("  SOCKS5  远端 %d → 本地 %d（出口本地网络）" % socks_ports,
                   file=out, flush=True)
@@ -1715,7 +1739,12 @@ def main(argv=None):
                                    no_hup=args.no_hup, socket_path=local_socket,
                                    socks_ports=socks_ports)
     except OSError as exc:
-        print("ERROR: 无法监听 %s:%d（%s）" % (args.host, args.port, exc), file=sys.stderr)
+        if local_socket:
+            print("ERROR: 无法监听 Unix socket %s（%s）" % (local_socket, exc),
+                  file=sys.stderr)
+        else:
+            print("ERROR: 无法监听 %s:%d（%s）" % (args.host, args.port, exc),
+                  file=sys.stderr)
         return 2
 
 

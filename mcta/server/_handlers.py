@@ -31,6 +31,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from mcta import __version__
 
 from ._page import PAGE
+from . import _unixsock
 
 from ._structure import (
     DENSITY_NAMES, DENSITY_PREFIXES, JSON_EXTS, LAMMPS_DATA_EXTS,
@@ -2114,41 +2115,53 @@ def _make_handler():
 # ------------------------------------------------------------------ 页面 ---
 
 # ------------------------------------------------------------------ 启动 ---
-class _UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-    """只监听 Unix socket 的 HTTP 服务：socket 0700 目录 + 0600 文件。"""
+class _UnixServer(socketserver.ThreadingMixIn, socketserver.BaseServer):
+    """只监听 Unix socket 路径的 HTTP 服务。
+
+    POSIX 用 AF_UNIX（0700 目录 + 0600 socket 文件）；Windows 由 _unixsock
+    选择 Winsock 原生 AF_UNIX 或本机回环回退，CLI 侧用法完全一致。
+    """
 
     daemon_threads = True
-    allow_reuse_address = True
+    allow_reuse_address = False
+    request_queue_size = 32
 
     def __init__(self, path, handler):
-        path = str(Path(path).expanduser())
-        self._socket_path = os.path.abspath(path)
+        self._socket_path = _unixsock.normalize_path(path)
         parent = os.path.dirname(self._socket_path)
         os.makedirs(parent, mode=0o700, exist_ok=True)
         # 默认目录是专用目录，直接收紧权限；自定义路径只保证新建目录为 0700。
         default_dir = str((Path.home() / ".config" / "mcta" / "sock").resolve())
         if parent == default_dir:
-            os.chmod(parent, 0o700)
-        if os.path.exists(self._socket_path):
-            os.unlink(self._socket_path)
-        super().__init__(self._socket_path, handler)
-        os.chmod(self._socket_path, 0o600)
+            try:
+                os.chmod(parent, 0o700)
+            except OSError:
+                pass
+        self._listener = _unixsock.listener(self._socket_path,
+                                           self.request_queue_size)
+        socketserver.BaseServer.__init__(self, self._socket_path, handler)
+        self.socket = self._listener.socket
         # BaseHTTPRequestHandler 会读取这两个属性；Unix socket 没有 TCP 地址。
         self.server_name = "localhost"
         self.server_port = 0
 
+    def server_bind(self):
+        pass  # _unixsock.listener 已完成 bind
+
+    def server_activate(self):
+        pass  # _unixsock.listener 已完成 listen
+
+    def fileno(self):
+        return self.socket.fileno()
+
     def get_request(self):
-        conn, _addr = super().get_request()
-        return conn, ("unix", 0)
+        return self._listener.accept(), ("unix", 0)
 
     def unlink_socket(self):
-        try:
-            os.unlink(self._socket_path)
-        except FileNotFoundError:
-            pass
+        _unixsock.unlink(self._socket_path)
 
     def server_close(self):
-        super().server_close()
+        socketserver.ThreadingMixIn.server_close(self)
         self.unlink_socket()
 
 class _Server(ThreadingHTTPServer):
