@@ -148,11 +148,26 @@
   #browser:not(.floating)>.head{cursor:pointer;}
   #browser.floating>.head{cursor:move;touch-action:none;flex:none;position:relative;z-index:3;margin-bottom:10px;}
   /* 目录浮窗内容区独立滚动：顶栏（运行目录面包屑 + 功能按钮）保持不动 */
-  #browser.floating>.browser-body{flex:1 1 auto;min-height:0;overflow:auto;padding-right:4px;scrollbar-width:thin;scrollbar-color:var(--sd) transparent;}
-  #browser.floating>.browser-body::-webkit-scrollbar{width:8px;height:8px;}
-  #browser.floating>.browser-body::-webkit-scrollbar-track{background:transparent;border-radius:8px;margin:10px 0;}
-  #browser.floating>.browser-body::-webkit-scrollbar-thumb{background:var(--sd);background-clip:padding-box;border:2px solid transparent;border-radius:8px;}
-  #browser.floating>.browser-body::-webkit-scrollbar-corner{background:transparent;}
+  #browser.floating>.browser-body{flex:1 1 auto;min-height:0;overflow:auto;padding-right:4px;}
+  /* 文件预览（文本/JSON/XML/Markdown）与目录页滚动条：与终端浮窗同款——
+     轨道上下留白 10px、滑块带 2px 透明内衬，不遮挡容器四个圆角 */
+  #quickBody,#quickBody textarea,.large-text-scroll,.md-view,.md-view pre,.json-view,.xml-view,
+  #browser.floating>.browser-body,html{scrollbar-width:auto;scrollbar-color:var(--sd) transparent;}
+  #quickBody::-webkit-scrollbar,#quickBody textarea::-webkit-scrollbar,.large-text-scroll::-webkit-scrollbar,
+  .md-view::-webkit-scrollbar,.md-view pre::-webkit-scrollbar,.json-view::-webkit-scrollbar,.xml-view::-webkit-scrollbar,
+  #browser.floating>.browser-body::-webkit-scrollbar,html::-webkit-scrollbar{width:16px;height:16px;}
+  #quickBody::-webkit-scrollbar-track,#quickBody textarea::-webkit-scrollbar-track,.large-text-scroll::-webkit-scrollbar-track,
+  .md-view::-webkit-scrollbar-track,.md-view pre::-webkit-scrollbar-track,.json-view::-webkit-scrollbar-track,
+  .xml-view::-webkit-scrollbar-track,#browser.floating>.browser-body::-webkit-scrollbar-track,
+  html::-webkit-scrollbar-track{background:transparent;border-radius:8px;margin:10px 0;}
+  #quickBody::-webkit-scrollbar-thumb,#quickBody textarea::-webkit-scrollbar-thumb,.large-text-scroll::-webkit-scrollbar-thumb,
+  .md-view::-webkit-scrollbar-thumb,.md-view pre::-webkit-scrollbar-thumb,.json-view::-webkit-scrollbar-thumb,
+  .xml-view::-webkit-scrollbar-thumb,#browser.floating>.browser-body::-webkit-scrollbar-thumb,
+  html::-webkit-scrollbar-thumb{background:var(--sd);background-clip:padding-box;border:2px solid transparent;border-radius:8px;}
+  #quickBody::-webkit-scrollbar-corner,#quickBody textarea::-webkit-scrollbar-corner,.large-text-scroll::-webkit-scrollbar-corner,
+  .md-view::-webkit-scrollbar-corner,.md-view pre::-webkit-scrollbar-corner,.json-view::-webkit-scrollbar-corner,
+  .xml-view::-webkit-scrollbar-corner,#browser.floating>.browser-body::-webkit-scrollbar-corner,
+  html::-webkit-scrollbar-corner{background:transparent;}
   /* 窗口控制按钮：仅在浮窗态显示，与终端浮窗同款 */
   .browser-tools{display:none;align-items:center;gap:3px;margin-left:2px;}
   #browser.floating .browser-tools{display:flex;}
@@ -298,8 +313,11 @@
   .shot{position:relative;border-radius:14px;padding:10px;background:var(--bg);box-shadow:6px 6px 14px var(--sd),-6px -6px 14px var(--sl);cursor:pointer;transition:transform .12s ease;-webkit-touch-callout:none;user-select:none;}
   .shot:hover{transform:translateY(-2px)}
   .shot img{display:block;width:100%;height:300px;object-fit:contain;border-radius:10px;background:#fff;}
-  .shot span{display:block;margin-top:8px;font-size:13.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-  .shot:hover span{color:var(--accent)}
+  .shot .shot-name{display:block;margin-top:8px;font-size:13.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .shot:hover .shot-name{color:var(--accent)}
+  .gallery .shot .shot-meta{position:absolute;left:10px;top:calc(100% - 4px + var(--meta-shift,0px));z-index:6;display:none;padding:5px 9px;border-radius:8px;background:var(--bg);box-shadow:4px 4px 11px var(--sd),-4px -4px 11px var(--sl);font-size:12px;color:var(--muted);white-space:nowrap;pointer-events:none;}
+  .gallery .shot:hover .shot-meta{display:block;}
+  .gallery .shot .shot-meta .meta-tag{color:var(--accent);font-weight:700;}
   .term-wrap{margin-top:18px;}
   .term-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;}
   .term-wrap:not(.floating) .term-head{cursor:pointer;}
@@ -449,15 +467,18 @@
      拟态阴影 + 同样的底色与图标色；高度仍为 26px，整条工具栏占用高度不膨胀。 */
   #molTools button.tool-icon{width:26px;min-width:26px;height:26px;padding:0;}
   #molTools button{height:26px;padding:0 10px;border:0;border-radius:8px;background:var(--bg);color:var(--accent);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:2px 2px 5px var(--sd),-2px -2px 5px var(--sl);}
+  /* 结构浮窗底部工具栏图标颜色与浮窗顶栏“另存为/存档”等按钮一致；
+     选中态由下方 .active 规则覆盖为白图标蓝底。 */
+  #molTools button.tool-icon{color:#2c3648;}
   #molTools>.mol-dd{height:26px;}
   #molTools .mol-loading{height:26px;}
   #molTools .mol-tag{height:26px;line-height:26px;}
   #molTools button:hover{color:var(--accent);box-shadow:4px 4px 10px var(--sd),-4px -4px 10px var(--sl);}
   #molTools button:active{box-shadow:inset 2px 2px 5px var(--sd),inset -2px -2px 5px var(--sl);}
   .mol-tools .tool-icon svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;}
-  /* 结构浮窗底部工具栏图标放大到 18px 画布，描边 2.3 在 24 视窗下等效约 1.7px，
-     与左下角 ↺↻ 旋转字形的笔画粗细一致。 */
-  #molTools .tool-icon svg{width:18px;height:18px;stroke-width:2.3;}
+  /* 结构浮窗底部工具栏图标线宽与左下角工具栏（↺↻ 旋转及放大/缩小等按钮）一致，
+     沿用 SVG 图标统一的 1.7 描边；图标仍为 18px 画布。 */
+  #molTools .tool-icon svg{width:18px;height:18px;stroke-width:1.7;}
   #molTools button.tool-icon.active{background:var(--accent);color:#fff;box-shadow:2px 2px 6px var(--sd),-2px -2px 6px var(--sl);}
   .mol-tools,.mol-player{display:flex;align-items:center;gap:8px;margin:4px 2px 0;flex-wrap:wrap;}
   .mol-tools .mol-loading{display:inline-flex;align-items:center;height:30px;font-size:12.5px;color:var(--accent);}
@@ -584,11 +605,11 @@
   .mol-add-cell{height:17px;min-width:0;padding:0;border:0;border-radius:3px;background:#f3f6fb;color:#2f3a4a;font:inherit;font-size:8.5px;line-height:17px;box-shadow:inset 1px 1px 2px var(--sd),inset -1px -1px 2px var(--sl);cursor:pointer;}
   .mol-add-cell.blank{visibility:hidden;pointer-events:none;}
   .mol-add-cell:hover{background:#dbeafe;color:#1d4ed8;}
-  .mol-add-panel .mol-pick-head .mol-add-icon{width:24px;height:24px;min-width:24px;padding:0;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;color:#2563eb;}
-  .mol-add-panel .mol-add-icon svg{display:block;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
+  .mol-add-panel .mol-pick-head .mol-add-icon{width:24px;height:24px;min-width:24px;padding:0;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;color:#2c3648;}
+  .mol-add-panel .mol-add-icon svg{display:block;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;}
   .mol-add-panel .mol-pick-head .mol-add-ops{display:inline-flex;align-items:center;gap:4px;}
   .mol-add-panel .mol-add-ops .mol-add-icon{border:0;background:var(--bg);cursor:pointer;box-shadow:2px 2px 5px var(--sd),-2px -2px 5px var(--sl);}
-  .mol-add-panel .mol-add-ops .mol-add-icon:hover{box-shadow:4px 4px 9px var(--sd),-4px -4px 9px var(--sl);}
+  .mol-add-panel .mol-add-ops .mol-add-icon:hover{color:var(--accent);box-shadow:4px 4px 9px var(--sd),-4px -4px 9px var(--sl);}
   .mol-add-panel .mol-add-ops .mol-add-icon:active{box-shadow:inset 2px 2px 5px var(--sd),inset -2px -2px 5px var(--sl);}
   .mol-add-panel .mol-add-ops .mol-add-icon:disabled{opacity:.45;cursor:not-allowed;}
   .mol-add-panel .mol-add-dd .mol-dd-menu{min-width:96px;right:0;}

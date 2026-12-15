@@ -1223,6 +1223,12 @@ done
         finally:
             end()
 
+    def chmod(self, remote, mode):
+        """修改远端文件权限，并失效 stat/列表缓存。"""
+        with self._locks["browse"]:
+            self._sftp_call("chmod", remote, mode)
+        self.invalidate_list_cache(remote)
+
     def makedirs(self, remote, channel="xfer1"):
         """递归创建远程目录；走指定传输通道；已存在且为目录时直接返回。"""
         cur = ""

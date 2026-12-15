@@ -5913,6 +5913,8 @@ function molBeginViewInteraction() {
 function molEndViewInteraction() {
   molViewPointerHeld = false;
   molRevealZoomCtl();
+  // 拖拽/旋转结束立即把视角写入 JSON，不必等合并窗口或点“存档”。
+  molAutoSaveArchive(true);
 }
 
 function molZoom(inward) {
@@ -6578,6 +6580,41 @@ function molCaptureArchive() {
   };
 }
 
+// 显示类改动（视角/投影/帧/样式/原子颜色/选中/测量等）实时写回 <结构>_mcta.json。
+// 与“存档”的区别：只写 JSON，不写回结构文件、不弹提示、不把浮窗标为未保存；
+// 增减原子/键等结构改动仍需点击“存档”写回结构文件。
+let molAutoSaveTimer = null;
+function molAutoSaveArchive(immediate) {
+  if (!MC || !MC.viewDirtyArmed || !MC.viewer) return;
+  const mc = MC;
+  const path = molArchivePath(mc.sourcePath || state.viewing || mc.baseName || "structure");
+  const run = function () {
+    molAutoSaveTimer = null;
+    if (MC !== mc || !mc.viewer) return;
+    const stateObj = molCaptureArchive();
+    if (!stateObj) return;
+    // 自动保存只写显示状态：未点“存档”写回结构文件的原子增删等改动不能混进 JSON，
+    // 否则关闭时选“不保存”后再次打开仍会被 molApplyArchive 回放。
+    const committed = mc.archive && mc.archive.atomChanges;
+    stateObj.atomChanges = committed
+      ? JSON.parse(JSON.stringify(committed))
+      : { moves: [], deletions: [], elements: [], additions: [], fixed: [], structureWritten: true };
+    api("/api/file", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({path: path, text: JSON.stringify(stateObj, null, 2)})
+    }).then(function () {
+      if (MC === mc) mc.archive = stateObj;
+    }).catch(function (err) {
+      console.warn("自动保存视图失败", err);
+    });
+  };
+  if (molAutoSaveTimer) { clearTimeout(molAutoSaveTimer); molAutoSaveTimer = null; }
+  // 连续拖动/滑杆输入合并为一次写入；松手与关闭浮窗时立即落盘。
+  if (immediate) run();
+  else molAutoSaveTimer = setTimeout(run, 350);
+}
+
 // 通用"另存为"弹窗 — 既可以由用户点击按钮主动打开，也可以由关闭浮窗时的
 // "格式不支持固定原子"警告被动打开。
 // opts = { title, showNote, noteText, defaultFormat, defaultName, fixedFlags, sourcePath, forceFixableOnly }
@@ -6645,7 +6682,7 @@ async function molOpenSaveAsDialog(opts) {
     var fixedFlags = opts.fixedFlags || null;
     var onSave = async function () {
       var val = input.value.trim();
-      if (!val) { closeSaveAs(); resolve(true); return; }
+      if (!val) { closeSaveAs(); resolve(false); return; }
       var body = { path: sourcePath, out: val };
       if (fixedFlags) body.fixed = fixedFlags;
       try {
@@ -6656,6 +6693,9 @@ async function molOpenSaveAsDialog(opts) {
         toast(tx("已另存为") + " " + val, false);
       } catch (err) {
         toast(tx("另存失败") + "：" + err.message, true);
+        closeSaveAs();
+        resolve(false);
+        return;
       }
       closeSaveAs();
       resolve(true);
@@ -6721,8 +6761,12 @@ async function molPromptSaveAsForFixed() {
 
 async function molSaveArchive(anchor) {
   if (!MC.viewer) { toast(tx("尚未打开结构"), true, anchor); return false; }
+  // 取消尚未落盘的自动保存，避免与本次存档重复写同一份 JSON。
+  if (molAutoSaveTimer) { clearTimeout(molAutoSaveTimer); molAutoSaveTimer = null; }
   const path = molArchivePath(MC.sourcePath || state.viewing || MC.baseName || "structure");
   const stateObj = molCaptureArchive();
+  let jsonWritePhase = false;
+  let fixed = null;
   try {
     const editKeys = Object.keys(MC.atomEdits || {});
     const delKeys = Object.keys(MC.atomDeleted || {});
@@ -6730,7 +6774,7 @@ async function molSaveArchive(anchor) {
     const elemKeys = Object.keys(MC.atomElementChanges || {});
     const fixKeys = Object.keys(MC.atomFixed || {});
     // Selective dynamics 标志按最终原子顺序传给后端：后端写完其它编辑后再按下标贴 T/F。
-    const fixed = ((MC.sourceFrames && MC.sourceFrames[0]) || []).map(function (a, i) {
+    fixed = ((MC.sourceFrames && MC.sourceFrames[0]) || []).map(function (a, i) {
       const f = MC.atomFixed[molSelKey(0, i)];
       return f ? { x: !!f.x, y: !!f.y, z: !!f.z } : null;
     });
@@ -6762,6 +6806,7 @@ async function molSaveArchive(anchor) {
       molSyncAtomEditButtons();
       stateObj.atomChanges.structureWritten = true;
     }
+    jsonWritePhase = true;
     await api("/api/file", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
@@ -6775,6 +6820,35 @@ async function molSaveArchive(anchor) {
     toast(tx("已存档") + " " + path, false, anchor);
     return true;
   } catch (err) {
+    // 只有写回结构文件本身失败且补权限无效时才弹“另存为”；
+    // 后面的 *_mcta.json 只是状态存档，失败时按普通错误处理。
+    if (err.code === "READONLY_SAVE_AS" && !jsonWritePhase) {
+      toast(tx("文件只读且无法添加写权限"), true, anchor);
+      var sourceName = MC.baseName || "";
+      var defaultFormat = "vasp";
+      if (/\.xsd$/i.test(sourceName)) defaultFormat = "xsd";
+      else if (/\.xtd$/i.test(sourceName)) defaultFormat = "xtd";
+      var savedAs = await molOpenSaveAsDialog({
+        title: tx("只读文件无法添加写权限，是否另存为？"),
+        showNote: true,
+        noteText: tx("文件只读且无法添加写权限"),
+        defaultFormat: defaultFormat,
+        fixedFlags: fixed,
+        sourcePath: MC.sourcePath || state.viewing || MC.baseName
+      });
+      if (savedAs) {
+        MC.atomEdits = {}; MC.atomDeleted = {}; MC.atomAdditions = []; MC.atomElementChanges = {};
+        MC.fixDirty = false;
+        MC.atomHistory = { undo: [], redo: [] };
+        molSyncAtomEditButtons();
+        var savedMask = maskOf("molView");
+        if (savedMask) clearDirty(savedMask);
+        setMolArchiveEnabled(false);
+        return true;
+      }
+      toast(tx("已取消另存为"), true, anchor);
+      return false;
+    }
     toast(err.message, true, anchor);
     return false;
   }

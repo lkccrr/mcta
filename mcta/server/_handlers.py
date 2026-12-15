@@ -7,6 +7,7 @@ mt.server 从 mcta/server/_cli.py 拆出：BaseHTTPRequestHandler 实现、
 """
 
 import base64
+import errno
 import gzip
 import http.client
 import io
@@ -52,6 +53,50 @@ def _within(path, base):
         return True
     except ValueError:
         return False
+
+
+# 只读文件保存失败时回给前端的机器可读标记；只有带这个 code 的错误才弹“另存为”。
+_READONLY_SAVE_CODE = "READONLY_SAVE_AS"
+
+
+def _grant_write(path):
+    """尝试给已有文件补上属主写权限。已可写返回 True；补权限失败返回 False。
+
+    只加 S_IWUSR，不改 group/other 位；Windows 上 Python 的 chmod 只切换只读属性，
+    按位或 S_IWUSR 同样能去掉只读。目录/不存在的文件交给调用方按原逻辑报错。
+    """
+    try:
+        mode = os.stat(path).st_mode
+        # 属主已有写位，或系统实际判定可写（例如通过组权限）都不用改动。
+        if (mode & stat.S_IWUSR) or os.access(path, os.W_OK):
+            return True
+        os.chmod(path, mode | stat.S_IWUSR)
+        return True
+    except OSError:
+        return False
+
+
+def _grant_remote_write(remote, remote_path):
+    """通过 SFTP 给远端已有文件补属主写权限；失败返回 False。"""
+    try:
+        info = remote.stat_remote(remote_path)
+        if info.st_mode & stat.S_IWUSR:
+            return True
+        remote.chmod(remote_path, info.st_mode | stat.S_IWUSR)
+        return True
+    except Exception:
+        return False
+
+
+def _is_permission_error(exc):
+    """本地 OSError / SFTP 异常是否属于权限不足。"""
+    if isinstance(exc, PermissionError):
+        return True
+    if getattr(exc, "errno", None) in (errno.EACCES, errno.EPERM):
+        return True
+    message = str(exc).lower()
+    return "permission denied" in message or "operation not permitted" in message
+
 
 # 网页窗口会话：前端每 2 秒带 sid 轮询一次目录，据此统计当前网页连接数。
 _WEB_SESSIONS = {}
@@ -159,13 +204,14 @@ _ALIAS_DEPTH = 12
 _ALIAS_CACHE = {"key": None, "at": 0.0, "map": {}}
 
 
-def _alias_index(root):
+def _alias_index(root, max_depth=_ALIAS_DEPTH, scan_limit=_ALIAS_SCAN_LIMIT):
     """扫描 root 下的软链接，返回 {真实路径: 逻辑相对路径} 映射（带 TTL 缓存）。
 
     只深入真实目录，不展开软链接目录，避免循环与外部大目录拖慢扫描；
     条目数超限即放弃本轮扫描（宁可不映射，也不拖住请求）。
+    max_depth/scan_limit 供只需顶层链接的补充扫描（如用户主目录）收紧范围。
     """
-    key = str(root)
+    key = (str(root), max_depth, scan_limit)
     now = time.monotonic()
     if _ALIAS_CACHE["key"] == key and now - _ALIAS_CACHE["at"] < _ALIAS_TTL:
         return _ALIAS_CACHE["map"]
@@ -174,7 +220,7 @@ def _alias_index(root):
     seen = 0
     while stack:
         cur, depth = stack.pop()
-        if depth > _ALIAS_DEPTH:
+        if depth > max_depth:
             continue
         try:
             entries = list(os.scandir(str(cur)))
@@ -182,7 +228,7 @@ def _alias_index(root):
             continue
         for entry in entries:
             seen += 1
-            if seen > _ALIAS_SCAN_LIMIT:
+            if seen > scan_limit:
                 stack = []
                 break
             try:
@@ -408,8 +454,18 @@ def _make_handler():
                     except Exception:
                         pass
 
-        def _error(self, message, status=400):
-            self._json({"error": message}, status)
+        def _error(self, message, status=400, code=None):
+            payload = {"error": message}
+            if code:
+                payload["code"] = code
+            self._json(payload, status)
+
+        def _readonly_error(self, detail=None):
+            """只读且补写权限失败：返回带 code 的 403，由前端决定是否弹另存为。"""
+            message = "文件只读且无法添加写权限"
+            if detail:
+                message += "：" + str(detail)
+            self._error(message, 403, code=_READONLY_SAVE_CODE)
 
         def _handle_error(self, exc, status=400):
             """统一错误出口：路径不存在的异常一律回 404，其余保留原状态码。"""
@@ -464,7 +520,9 @@ def _make_handler():
             remote = _CONF.get("remote_fs")
             if remote is not None:
                 return Path(remote.root)
-            return Path(_CONF["start"]).resolve()
+            # 保留启动目录的软链接形态（如 ~/cal/HaoXiaodong），不 resolve 成
+            # /mnt/d/...；页面顶端、横幅、终端 $PWD 显示同一套逻辑路径。
+            return Path(_CONF["start"])
 
         def _resolve(self, rel):
             """把前端路径解析为绝对路径；跟随软链接。
@@ -503,7 +561,8 @@ def _make_handler():
                 # 目录下的软链接，还原成 link_out 这样的相对路径，页面顶端显示
                 # 相对路径而不是软链接目标；查不到才按真实路径显示。
                 alias = self._logical_alias(logical)
-                return Path(os.path.normpath(str(root / alias))) if alias else logical
+                # 空字符串别名表示 target 就是（经软链接进入的）运行目录本身。
+                return Path(os.path.normpath(str(root / alias))) if alias is not None else logical
             return Path(os.path.normpath(str(root / raw))) if raw else root
 
         def _rel(self, path):
@@ -517,19 +576,43 @@ def _make_handler():
             return "" if rel == "." else rel
 
         def _logical_alias(self, target):
-            """把运行目录之外的真实路径映射回运行目录下的软链接逻辑路径。
+            """把真实路径映射回运行目录下的软链接逻辑相对路径。
 
-            终端 cd 进软链接后拿到的是链接目标（真实路径）；反查运行目录里的
-            软链接可还原成 link_out 这样的相对路径，页面顶端据此显示相对路径。
-            找不到对应软链接时返回 None，由调用方按原样处理（显示真实路径）。
+            两种情况：① 运行目录本身经软链接进入（root 为逻辑路径），终端
+            /proc/PID/cwd 给出链接目标真实路径，需按真实 root 反推回逻辑 root；
+            ② 运行目录下的软链接指向外部，反查 _alias_index 还原成 link_out 这样的
+            相对路径。找不到映射时返回 None，调用方按原样处理（显示真实路径）。
             """
             root = self._root_dir()
+            # ① 启动目录自身带软链接：target 是它的真实路径形态。
+            try:
+                real_root = root.resolve()
+            except OSError:
+                real_root = root
+            if real_root != root:
+                try:
+                    rel = target.relative_to(real_root)
+                except ValueError:
+                    rel = None
+                if rel is not None:
+                    return "" if str(rel) == "." else rel.as_posix()
+            # target 已在逻辑 root 之下，无需别名。
             try:
                 target.relative_to(root)
                 return None
             except ValueError:
                 pass
             mapping = _alias_index(root)
+            # 运行目录之外的软链接（典型如 WSL 的 ~/desktop -> Windows 桌面）
+            # 也要能映射回用户输入时看到的逻辑路径。只扫主目录顶层，避免
+            # 为路径显示把 ~/.cache 等大目录全部遍历一遍。
+            try:
+                home = Path.home()
+            except (OSError, RuntimeError):
+                home = None
+            if home is not None and home.is_dir() and str(home) != str(root):
+                for real_path, rel in _alias_index(home, max_depth=1, scan_limit=2000).items():
+                    mapping.setdefault(real_path, str(home / rel))
             real = str(target).rstrip("/") or "/"
             rel = mapping.get(real)
             if rel:
@@ -1314,6 +1397,16 @@ def _make_handler():
                     raise ValueError("文件不存在")
                 if not _is_structure(target):
                     raise ValueError("不是可识别的结构文件")
+                # 只读结构先补写权限：远端文件走 SFTP，本地缓存文件走 chmod。
+                # 任一环节补不上就直接返回标记，让前端弹“另存为”，不再继续写。
+                if remote is not None:
+                    remote_path = remote.remote_for(rel)
+                    if not _grant_remote_write(remote, remote_path) or not _grant_write(target):
+                        self._readonly_error()
+                        return
+                elif not _grant_write(target):
+                    self._readonly_error()
+                    return
                 dels = sorted({int(i) for i in deletions
                                if isinstance(i, (int, float)) and int(i) >= 0}, reverse=True)
                 from ase import Atom
@@ -1465,6 +1558,12 @@ def _make_handler():
             except (ValueError, RemoteError) as exc:
                 self._handle_error(exc, 400)
                 return
+            except OSError as exc:
+                if _is_permission_error(exc):
+                    self._readonly_error(exc)
+                else:
+                    self._error("修改结构失败：%s" % exc, 500)
+                return
             except Exception as exc:
                 self._error("修改结构失败：%s" % exc, 500)
                 return
@@ -1483,6 +1582,7 @@ def _make_handler():
             from pathlib import Path
             from mcta.sh.structure import convert_structure
 
+            remote = _CONF.get("remote_fs")
             body = self._body()
             src_rel = str(body.get("path") or "").strip()
             out_rel = str(body.get("out") or "").strip()
@@ -1510,6 +1610,16 @@ def _make_handler():
             else:
                 target = src.parent / out_rel
             target.parent.mkdir(parents=True, exist_ok=True)
+            # 另存目标若已存在且只读，同样先补写权限；补不上就按普通错误返回，
+            # 避免“另存为失败”再次触发“另存为”弹窗。
+            if remote is not None:
+                remote_target = remote.remote_for(out_rel)
+                if not _grant_remote_write(remote, remote_target) or not _grant_write(target):
+                    self._readonly_error()
+                    return
+            elif target.exists() and not _grant_write(target):
+                self._readonly_error()
+                return
 
             # 调 structure 统一处理读取 + 写出 + 约束
             try:
@@ -1529,11 +1639,9 @@ def _make_handler():
                 return
 
             # 远程同步
-            remote = _CONF.get("remote_fs")
             if remote is not None:
                 data = target.read_bytes()
-                remote_path = remote.remote_for(out_rel)
-                remote.upload(remote_path, data)
+                remote.upload(remote_target, data)
 
             self._json({"ok": True, "path": str(target),
                         "atoms": natoms, "fixed": nfixed})
@@ -1581,8 +1689,10 @@ def _make_handler():
             # 页面顶端与目录列表保持同一套相对路径。
             if cwd:
                 alias = self._logical_alias(Path(cwd))
-                if alias:
-                    cwd = alias
+                if alias is not None:
+                    # 空别名表示终端正好处在运行目录本身：回传逻辑 root，
+                    # 让页面顶端显示软链接路径，而不是 /proc 给出的真实路径。
+                    cwd = str(self._root_dir()) if alias == "" else alias
             self._json({"cwd": cwd, "base": str(self._root_dir())})
 
         def _term_stream(self, query):
@@ -1715,6 +1825,15 @@ def _make_handler():
                 self._error("无法读取远程文件：%s" % exc, 500)
                 return
 
+            # 只读文件先尝试补写权限；补不上才让前端弹“另存为”。
+            if remote is not None:
+                if not _grant_remote_write(remote, target_remote):
+                    self._readonly_error()
+                    return
+            elif target.exists() and not _grant_write(target):
+                self._readonly_error()
+                return
+
             data = text.encode("utf-8")
             try:
                 if remote is not None:
@@ -1733,7 +1852,10 @@ def _make_handler():
                     ts = int(target.stat().st_mtime)
                 mtime = time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
             except (OSError, RemoteError) as exc:
-                self._error("保存失败：%s" % exc, 500)
+                if _is_permission_error(exc):
+                    self._readonly_error(exc)
+                else:
+                    self._error("保存失败：%s" % exc, 500)
                 return
             self._json({"ok": True, "path": path_value,
                         "size": size, "mtime": mtime})

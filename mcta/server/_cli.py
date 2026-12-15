@@ -99,7 +99,7 @@ from ._structure import (
 from ._terminal import (
     GUARD_ENV, NOHUP_ENV, NO_TOKEN_ENV, ROOT_ENV, SKIP_CONFIRM_ENV,
     TOKEN_ENV, _CONF, _TERMINALS, _TERMINALS_LOCK,
-    _clean_sid, _terminal_for, _token_matches,
+    _clean_sid, _logical_abspath, _logical_cwd, _terminal_for, _token_matches,
 )
 
 DEFAULT_PORT = 9068
@@ -764,7 +764,8 @@ def _serve(host, port, token, socket_path=None):
         print("  远端    " + remote.display + suffix, file=out, flush=True)
         print("  目录    " + remote.root, file=out, flush=True)
     else:
-        print("  目录    " + str(Path(_CONF["start"]).resolve()), file=out, flush=True)
+        # 显示逻辑路径（保留软链接形态），与页面顶端、终端 $PWD 保持一致。
+        print("  目录    " + str(_CONF["start"]), file=out, flush=True)
     if _CONF.get("socks_share"):
         share = _CONF["socks_share"]
         print("  SOCKS5  远端 %d → 本地 %d（出口本地网络）"
@@ -899,7 +900,7 @@ def _start_background(host, port, token, log=None, no_hup=False,
         cmd = [sys.executable, "-m", "mcta", "server", "--serve",
                "--host", host, "-p", str(port)]
     env = dict(os.environ, **{TOKEN_ENV: token,
-                              ROOT_ENV: str(Path.cwd().resolve()),
+                              ROOT_ENV: _logical_cwd(),
                               SKIP_CONFIRM_ENV: "1"})
     remote = _CONF.get("remote_fs")
     if remote is not None:
@@ -1686,12 +1687,9 @@ def main(argv=None):
 
     # 本地运行目录：-d 指定或默认当前目录，必须是存在的目录
     if remote_fs is None and args.run_dir is not None:
-        target = Path(args.run_dir).expanduser()
-        try:
-            target = target.resolve()
-        except OSError as exc:
-            print("ERROR: 无法解析目录 %s：%s" % (args.run_dir, exc), file=sys.stderr)
-            return 2
+        # 保留 -d 路径中的软链接形态（如 ~/cal/HaoXiaodong），不 resolve 成
+        # /mnt/d/...；否则终端与页面顶端显示的路径不一致。
+        target = _logical_abspath(args.run_dir)
         if not target.exists():
             print("ERROR: 目录不存在：%s" % target, file=sys.stderr)
             return 2
@@ -1700,6 +1698,7 @@ def main(argv=None):
             return 2
         try:
             os.chdir(str(target))
+            os.environ["PWD"] = str(target)
             _CONF["start"] = str(target)
         except OSError as exc:
             print("ERROR: 无法进入目录 %s：%s" % (target, exc), file=sys.stderr)

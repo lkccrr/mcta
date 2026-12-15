@@ -502,6 +502,9 @@
   .tunnel-fig .t-label { fill: #39424f; font-size: 15px; font-weight: 600; }
   .tunnel-fig .t-sub { fill: #616d80; font-size: 12.5px; }
   .tunnel-fig .t-mono { fill: #3b57d1; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; }
+  .tunnel-fig .en-only { display: none; }
+  html[lang="en"] .tunnel-fig .zh-only { display: none; }
+  html[lang="en"] .tunnel-fig .en-only { display: inline; }
   .tunnel-card figcaption { margin-top: 8px; text-align: center; color: #616d80; font-size: 13px; }
   .tunnel-steps { margin: 12px 0 0; padding-left: 22px; }
   .tunnel-steps li { margin: 6px 0; line-height: 1.75; }
@@ -959,7 +962,7 @@ mt.server -S</pre>
         <li>默认在后台运行；启动它的终端关闭或退出后，服务会自动停止。需要一直运行时，用 <code>-f</code> 在终端里直接运行，或放进 <code>tmux</code> / <code>screen</code> 中。</li>
         <li>左侧栏里是真实的 PTY shell，和 SSH 登录一致，也从同一目录起步；终端切换目录时文件列表会同步跟随（起始目录外显示绝对路径，软链接显示相对路径），目录每 2 秒自动刷新。</li>
         <li>使用 <code>-R</code> 时目录列表、上传、下载走三条独立的 SSH/SFTP 连接，终端用另一条 SSH 连接，大文件传输不会阻塞 shell；各链路各自重连，反复切换目录不会累积连接。小文件先下载到本机 ~/.cache/mcta 缓存目录再交给文本查看器 / ASE / 3Dmol，大结构、密度文件可由远端渲染。页面路径和终端 <code>cd</code> 目标始终使用服务器绝对路径，本地缓存目录不会显示或发给 shell。音频/视频按 HTTP Range 从 SFTP 边播边读，只在浏览器保留当前播放缓冲；大于 2 MB 的文本只加载当前视窗附近的行，滚动右侧滚动条时再取对应位置。拖入本地文件或目录可上传到当前路径，文件列表支持多选后打包下载；同一服务器固定使用同一缓存目录，退出服务不删除、下次可复用，仅在缓存目录过大时提示。密码只从终端不回显地读取，不进入命令行、环境变量或日志。</li>
-        <li>文件目录面板顶端可点“浮窗”变成小窗口（初始靠屏幕右侧）；把本地文件或目录拖进面板即可上传到当前路径，勾选多个文件可打包下载。已打开的文件浮窗在切换目录后仍会保留。</li>
+        <li>文件目录面板顶端可点“浮窗”变成小窗口（初始靠屏幕右侧）；把本地文件或目录拖进面板即可上传到当前路径，勾选多个文件可打包下载。已打开的文件浮窗在切换目录后仍会保留。终端、目录和文件浮窗的顶栏均可双击最大化，再次双击还原到原位置。</li>
         <li>目录中的图片按数量排列，支持 PNG、JPG/JPEG、GIF、WebP、BMP、ICO、SVG格式，TIF/TIFF 无法预览，按普通文件下载。</li>
         <li>结构文件与轨迹可直接在浏览器里查看（3Dmol.js）：默认正交投影，可一键切到透视；支持沿 x/y/z 轴按固定角度旋转、按比例缩放、重置视图，以及 1×–8×（默认 4×）分辨率导出 PNG / JPEG / WebP 图片。多帧轨迹可播放、逐帧拖动并选择 0.5×–4× 速度，最多读取 1000 帧（所有帧原子总数上限 500 万）；结构文件上限 256 MB，体数据文件上限 512 MB。</li>
         <li>默认只监听回环地址；命令以当前用户权限执行，<b>请勿把带 token 的链接或端口暴露到外网</b>。</li>
@@ -986,13 +989,13 @@ mt.server -S</pre>
             <path d="M104 160 V188" stroke="#3b57d1" stroke-width="2.5" marker-end="url(#rChanArrow)"/>
           </g>
           <g>
-            <line x1="186" y1="126" x2="226" y2="126" stroke="#3b57d1" stroke-width="2.5" marker-end="url(#rChanArrow)"/>
+            <line x1="188" y1="126" x2="226" y2="126" stroke="#3b57d1" stroke-width="2.5" marker-end="url(#rChanArrow)"/>
             <rect x="230" y="52" width="264" height="168" rx="16" fill="#eef1fc" stroke="#3b57d1" stroke-width="2" stroke-dasharray="7 5"/>
             <text x="362" y="80" text-anchor="middle" class="t-label">五条独立通道</text>
-            <text x="362" y="108" text-anchor="middle" class="t-mono">HTTP / SFTP 浏览</text>
-            <text x="362" y="134" text-anchor="middle" class="t-mono">SFTP 上传 / 下载</text>
-            <text x="362" y="160" text-anchor="middle" class="t-mono">SSH PTY 终端</text>
-            <text x="362" y="186" text-anchor="middle" class="t-mono">ssh -L → Unix socket</text>
+            <text x="362" y="116" text-anchor="middle" class="t-mono">HTTP / SFTP 浏览</text>
+            <text x="362" y="142" text-anchor="middle" class="t-mono">SFTP 上传 / 下载</text>
+            <text x="362" y="168" text-anchor="middle" class="t-mono">SSH PTY 终端</text>
+            <text x="362" y="194" text-anchor="middle" class="t-mono">ssh -L → Unix socket</text>
             <text x="362" y="246" text-anchor="middle" class="t-sub">SSH 加密，远端不开放网页端口</text>
             <line x1="498" y1="126" x2="536" y2="126" stroke="#3b57d1" stroke-width="2.5" marker-end="url(#rChanArrow)"/>
           </g>
@@ -1000,13 +1003,14 @@ mt.server -S</pre>
             <rect x="540" y="46" width="156" height="204" rx="10" fill="#ffffff" stroke="#c5ccd8" stroke-width="2"/>
             <rect x="552" y="58" width="132" height="34" rx="5" fill="#f1f4f9" stroke="#c5ccd8"/>
             <circle cx="565" cy="75" r="4" fill="#3b57d1"/>
-            <text x="618" y="79" text-anchor="middle" class="t-sub">SFTP 目录 / 文件</text>
+            <text x="618" y="79" text-anchor="middle" class="t-mono zh-only">SFTP 目录 / 文件</text>
+            <text x="618" y="73" text-anchor="middle" class="t-mono en-only"><tspan x="618" dy="0">SFTP directories</tspan><tspan x="618" dy="13">/ files</tspan></text>
             <rect x="552" y="100" width="132" height="34" rx="5" fill="#f1f4f9" stroke="#c5ccd8"/>
             <circle cx="565" cy="117" r="4" fill="#57a55b"/>
-            <text x="618" y="121" text-anchor="middle" class="t-sub">SSH PTY 终端</text>
+            <text x="618" y="121" text-anchor="middle" class="t-mono">SSH PTY 终端</text>
             <rect x="552" y="142" width="132" height="34" rx="5" fill="#f1f4f9" stroke="#c5ccd8"/>
             <circle cx="565" cy="159" r="4" fill="#e7b13a"/>
-            <text x="618" y="163" text-anchor="middle" class="t-sub">mt.server Unix socket</text>
+            <text x="618" y="156" text-anchor="middle" class="t-mono"><tspan x="618" dy="0">mt.server</tspan><tspan x="618" dy="13">Unix socket</tspan></text>
             <text x="618" y="206" text-anchor="middle" class="t-label">远程服务器</text>
             <text x="618" y="228" text-anchor="middle" class="t-sub">u@remote.example:2222</text>
           </g>
@@ -1055,13 +1059,14 @@ mt.server -S</pre>
             <text x="118" y="246" text-anchor="middle" class="t-sub">浏览器</text>
           </g>
           <g>
-            <line x1="212" y1="110" x2="236" y2="110" stroke="#3b57d1" stroke-width="2.5" marker-end="url(#tunnelArrow)"/>
-            <rect x="240" y="58" width="240" height="104" rx="52" fill="#eef1fc" stroke="#3b57d1" stroke-width="2" stroke-dasharray="7 5"/>
-            <text x="360" y="86" text-anchor="middle" class="t-label">SSH 端口转发</text>
-            <text x="360" y="112" text-anchor="middle" class="t-mono">ssh -L 9068:127.0.0.1:9068</text>
-            <text x="360" y="136" text-anchor="middle" class="t-mono">-p 22 user@remote</text>
-            <line x1="484" y1="110" x2="528" y2="110" stroke="#3b57d1" stroke-width="2.5" marker-end="url(#tunnelArrow)"/>
-            <text x="360" y="190" text-anchor="middle" class="t-sub">加密通道</text>
+            <line x1="216" y1="110" x2="248" y2="110" stroke="#3b57d1" stroke-width="2.5" marker-end="url(#tunnelArrow)"/>
+            <rect x="252" y="58" width="240" height="108" rx="52" fill="#eef1fc" stroke="#3b57d1" stroke-width="2" stroke-dasharray="7 5"/>
+            <text x="372" y="86" text-anchor="middle" class="t-label">SSH 端口转发</text>
+            <text x="372" y="108" text-anchor="middle" class="t-mono">ssh -L 9068:127.0.0.1:9071</text>
+            <text x="372" y="130" text-anchor="middle" class="t-mono">或 ssh -L 9068:/PATH/mcta.sock</text>
+            <text x="372" y="152" text-anchor="middle" class="t-mono">-p 22 user@remote</text>
+            <line x1="496" y1="110" x2="528" y2="110" stroke="#3b57d1" stroke-width="2.5" marker-end="url(#tunnelArrow)"/>
+            <text x="372" y="190" text-anchor="middle" class="t-sub">加密通道</text>
           </g>
           <g>
             <rect x="532" y="46" width="164" height="140" rx="10" fill="#ffffff" stroke="#c5ccd8" stroke-width="2"/>
@@ -1105,7 +1110,7 @@ mt.server -S</pre>
           在 mt.server 的文件列表里点开结构文件（POSCAR、CIF、XSD 等），会在浮窗里用 3Dmol 渲染。下表汇总浮窗内的鼠标操作、工具栏按钮与键盘快捷键。
         </p>
       </header>
-      <p>浮窗顶栏提供撤销、恢复、另存为、存档、保存图片与下载；关闭浮窗会先提示未保存的改动。方向键只在焦点不在输入框时生效。</p>
+      <p>浮窗顶栏提供撤销、恢复、另存为、存档、保存图片与下载；显示视角、原子颜色等显示类操作会实时写入结构同目录的 *_mcta.json，无需点击“存档”，“存档”仅用于保存增减原子等结构改动；关闭浮窗会先提示未保存的结构改动。方向键只在焦点不在输入框时生效。</p>
 
       <h2 class="sec-title">鼠标操作</h2>
       <div class="card table-card">
@@ -1429,7 +1434,7 @@ mt.server -S</pre>
       "命令参数清单": "Command options",
       "展开查看每个命令的完整参数；与虚拟终端中": "Expand to see the complete options for each command; identical to",
       "的输出一致。": "in the demo terminal.",
-      "文件目录面板顶端可点“浮窗”变成小窗口（初始靠屏幕右侧）；把本地文件或目录拖进面板即可上传到当前路径，勾选多个文件可打包下载。已打开的文件浮窗在切换目录后仍会保留。": "Click Float at the top of the file panel to turn it into a small window (initially on the right side of the screen); drop local files or folders onto the panel to upload them into the current path, and select multiple files to download them as a ZIP. Open file windows stay open when you change directories.",
+      "文件目录面板顶端可点“浮窗”变成小窗口（初始靠屏幕右侧）；把本地文件或目录拖进面板即可上传到当前路径，勾选多个文件可打包下载。已打开的文件浮窗在切换目录后仍会保留。终端、目录和文件浮窗的顶栏均可双击最大化，再次双击还原到原位置。": "Click Float at the top of the file panel to turn it into a small window (initially on the right side of the screen); drop local files or folders onto the panel to upload them into the current path, and select multiple files to download them as a ZIP. Open file windows stay open when you change directories. Double-click the title bar of the terminal, directory or file window to maximize it, and double-click again to restore its original position.",
       "本地文件与终端服务（mt.server）": "Local file & terminal service (mt.server)",
       "远程访问：本地直通": "Remote access: local passthrough",
       "远端只需装好 mcta 并开启 SSH，本地用": "With mcta installed on the remote host and SSH enabled, simply connect locally with",
@@ -1458,6 +1463,7 @@ mt.server -S</pre>
       "本地计算机": "Local computer",
       "浏览器": "Browser",
       "SSH 端口转发": "SSH port forwarding",
+      "或 ssh -L 9068:/PATH/mcta.sock": "or ssh -L 9068:/PATH/mcta.sock",
       "加密通道": "Encrypted tunnel",
       "远程服务器": "Remote server",
       "远程服务器 user@remote:22": "Remote server user@remote:22",
@@ -1536,7 +1542,7 @@ mt.server -S</pre>
       /* 结构查看页 */
       "文件服务 · 结构查看": "File service · Structure viewer",
       "在 mt.server 的文件列表里点开结构文件（POSCAR、CIF、XSD 等），会在浮窗里用 3Dmol 渲染。下表汇总浮窗内的鼠标操作、工具栏按钮与键盘快捷键。": "Open a structure file (POSCAR, CIF, XSD, etc.) from the mt.server file list and it renders with 3Dmol in a floating window. The tables below summarize mouse actions, toolbar buttons and keyboard shortcuts in the viewer.",
-      "浮窗顶栏提供撤销、恢复、另存为、存档、保存图片与下载；关闭浮窗会先提示未保存的改动。方向键只在焦点不在输入框时生效。": "The viewer title bar offers Undo, Redo, Save As, Archive, Save image and Download; closing the viewer first warns about unsaved changes. Arrow keys apply only when focus is outside an input field.",
+      "浮窗顶栏提供撤销、恢复、另存为、存档、保存图片与下载；显示视角、原子颜色等显示类操作会实时写入结构同目录的 *_mcta.json，无需点击“存档”，“存档”仅用于保存增减原子等结构改动；关闭浮窗会先提示未保存的结构改动。方向键只在焦点不在输入框时生效。": "The viewer title bar offers Undo, Redo, Save As, Archive, Save image and Download. Display changes such as the viewing angle and atom colors are written immediately to *_mcta.json next to the structure, with no need to click Archive; Archive is only for structural edits such as adding or removing atoms. Closing the viewer first warns about unsaved structural changes. Arrow keys apply only when focus is outside an input field.",
       "鼠标操作": "Mouse actions",
       "操作": "Action",
       "效果": "Result",
@@ -2049,7 +2055,7 @@ mt.server -S</pre>
   -v, -V, --version     显示版本号（各子命令同样支持）`;
 
     /* 兜底值与当前 mcta/__init__.py 一致；file:// 打开或 fetch 失败时 -v 仍显示正确版本 */
-    let VERSION = 'McTa (Meta Crystal Toolkit & Analysis) 0.1.3';
+    let VERSION = 'McTa (Meta Crystal Toolkit & Analysis) 0.1.4';
 
     /* 版本号以 mcta/__init__.py 为准；站点与包同根目录时可直接读取 */
     fetch('mcta/__init__.py').then(function (r) {
@@ -2703,7 +2709,7 @@ options:
     const FILE_TEXT = {
       '/home/demo/mcta/README.md': ['# mcta', '', 'McTa (Meta Crystal Toolkit & Analysis).', '', 'pip install mcta', 'mt -h'],
       '/home/demo/mcta/pyproject.toml': ['[build-system]', 'requires = ["setuptools>=77", "wheel"]', '', '[project]', 'name = "mcta"', 'requires-python = ">=3.9"', 'dynamic = ["version"]'],
-      '/home/demo/mcta/mcta/__init__.py': ['"""McTa —— Meta Crystal Toolkit & Analysis"""', '', '__version__ = "0.1.3"', '', '', 'def version_string() -> str:', '    """统一的 -V 输出格式。"""'],
+      '/home/demo/mcta/mcta/__init__.py': ['"""McTa —— Meta Crystal Toolkit & Analysis"""', '', '__version__ = "0.1.4"', '', '', 'def version_string() -> str:', '    """统一的 -V 输出格式。"""'],
       '/home/demo/mcta/mcta/server/_cli.py': ['"""mt.server：CLI、进程管理与服务入口"""', '', 'from mcta import version_string', 'from ._handlers import _Server, _make_handler', 'from ._structure import ( ... )', 'from ._terminal import ( ... )'],
       '/home/demo/mcta/mcta/server/_handlers.py': ['"""HTTP 路由、文件服务与内嵌页面（PAGE）"""', '', 'PAGE = """<!doctype html>..."""', '', 'class _Server(BaseHTTPRequestHandler):', '    def do_GET(self): ...'],
       '/home/demo/mcta/mcta/server/_remote.py': ['"""mt.server 的 SSH/SFTP 后端（-R/--ssh）"""', '', 'def parse_ssh_spec(parts): ...', 'def connect(spec, password=None): ...', 'class RemoteFS:', '    def list_entries(self, path): ...', 'class _RemoteTerminal:', '    def _open_channel(self): ...'],

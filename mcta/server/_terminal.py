@@ -43,6 +43,32 @@ def _token_cookie(token):
 TOKEN_ENV = "MCTA_SERVER_TOKEN"
 
 
+def _logical_cwd():
+    """当前目录的“逻辑路径”：优先沿用 shell 维护的 $PWD（保留软链接形态）。
+
+    os.getcwd()/Path.resolve() 会把 cd 时走过的软链接展开成真实路径，导致终端
+    （bash 的 $PWD）显示 ~/cal/HaoXiaodong，而页面顶端显示 /mnt/d/Calculations/...。
+    $PWD 与真实 cwd 指向同一目录时才采用，避免环境变量过期造成路径错位。
+    """
+    pwd = os.environ.get("PWD") or ""
+    try:
+        real = os.getcwd()
+        if pwd and os.path.isabs(pwd) and os.path.samefile(pwd, real):
+            return os.path.normpath(pwd)
+    except OSError:
+        pass
+    return os.path.normpath(os.getcwd())
+
+
+def _logical_abspath(path):
+    """把 path 转成绝对逻辑路径：规范化 . 与 ..，但不展开软链接。"""
+    p = Path(str(path)).expanduser()
+    if p.is_absolute():
+        return Path(os.path.normpath(str(p)))
+    base = os.environ.get("PWD") or os.getcwd()
+    return Path(os.path.normpath(os.path.join(base, str(p))))
+
+
 NO_TOKEN_ENV = "MCTA_SERVER_NO_TOKEN"
 
 
@@ -101,6 +127,9 @@ class _Terminal:
             try:
                 os.chdir(str(cwd))
                 env = os.environ.copy()
+                # 显式给出逻辑 PWD：软链接目录下 bash 才能显示与页面一致的路径，
+                # 后台模式父进程 cwd 是临时目录时也不会残留错误的 $PWD。
+                env["PWD"] = str(cwd)
                 env.update({"TERM": "xterm-256color", "COLORTERM": "truecolor"})
                 shell = env.get("SHELL") or "/bin/bash"
                 # 登录 shell：与 SSH/普通登录终端一致，读取 /etc/profile 与 ~/.profile，
@@ -209,8 +238,9 @@ _CONF = {
     "token": "",
     "no_token": False,
     "user": getpass.getuser(),
-    # 页面起始目录：运行 mt.server 的目录（后台模式由父进程经环境变量传入）
-    "start": os.environ.get(ROOT_ENV) or str(Path.cwd().resolve()),
+    # 页面起始目录：运行 mt.server 的目录（后台模式由父进程经环境变量传入）。
+    # 保留 shell 的 $PWD 形态（含软链接），与终端显示一致，不展开成真实路径。
+    "start": os.environ.get(ROOT_ENV) or _logical_cwd(),
 }
 
 
@@ -243,7 +273,8 @@ def _terminal_for(rows, cols, sid="default"):
             from ._remote import _RemoteTerminal
             term = _RemoteTerminal(remote, rows, cols)
         else:
-            start = Path(_CONF["start"]).resolve()
+            # 保留逻辑路径（软链接形态）：bash 的 $PWD 与页面顶端显示同一套路径。
+            start = Path(_CONF["start"])
             term = _Terminal(str(start), rows, cols)
         _TERMINALS[sid] = term
         return term

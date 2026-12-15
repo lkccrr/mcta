@@ -234,6 +234,10 @@ const I18N = {
   "选择输出格式": "Choose output format",
   "已另存为": "Saved as",
   "另存失败": "Save failed",
+  "文件只读且无法添加写权限": "The file is read-only and write permission could not be added",
+  "只读文件无法添加写权限，是否另存为？": "Write permission could not be added to this read-only file. Save as a copy?",
+  "已取消另存为": "Save as cancelled",
+  "另存为失败：": "Save as failed: ",
   "Markdown": "Markdown",
   "空表格": "Empty table",
   "仅显示前 2000 行": "Only the first 2000 rows are shown",
@@ -404,7 +408,20 @@ const FICON_EXT = {
 
 const FICON_PATHS = {
   folder: '<path d="M3 6.6A1.6 1.6 0 0 1 4.6 5h3.9c.6 0 1.2.3 1.5.8l.8 1.2c.3.5.9.8 1.5.8h6.1A1.6 1.6 0 0 1 20 9.4v8A1.6 1.6 0 0 1 18.4 19H5.6A1.6 1.6 0 0 1 4 17.4z" fill="#E9A93B"/><path d="M4 10h16v7.4A1.6 1.6 0 0 1 18.4 19H5.6A1.6 1.6 0 0 1 4 17.4z" fill="#F5C65D"/>',
-  structure: '<circle cx="7" cy="8" r="2.6" fill="#7C5CD6"/><circle cx="17" cy="7" r="2.2" fill="#9B7BE0"/><circle cx="15.5" cy="17" r="2.8" fill="#7C5CD6"/><circle cx="6.5" cy="17" r="1.8" fill="#B08BE8"/><path d="M9 8.6 14.8 7.4M8.6 10.2 7.3 15M9.7 16.4 13.1 17.2M16.7 9 15.9 14.3" stroke="#B08BE8" stroke-width="1.5"/>',
+  // 3D 结构文件：水分子（H2O）。用叠加的圆点做出高光/阴影的立体光影效果，
+  // 避免用带 id 的渐变（同一页面多个图标会共享 id 造成串色）。
+  structure: '<ellipse cx="12" cy="20.2" rx="6.2" ry="1.4" fill="#5B3FA0" opacity="0.18"/>' +
+    '<path d="M9.4 10.5 7.2 8.3M14.6 10.5 16.8 8.3" stroke="#B9C4D6" stroke-width="2.3" stroke-linecap="round"/>' +
+    '<circle cx="12" cy="14.2" r="5.7" fill="#A81E17"/>' +
+    '<circle cx="11.1" cy="13.1" r="4.7" fill="#E84234"/>' +
+    '<circle cx="9.9" cy="11.7" r="2.2" fill="#FF9A8C" opacity="0.9"/>' +
+    '<circle cx="9.3" cy="11" r="0.95" fill="#FFFFFF" opacity="0.92"/>' +
+    '<circle cx="5.6" cy="6.6" r="3.3" fill="#94A0B1"/>' +
+    '<circle cx="5.2" cy="6.1" r="2.6" fill="#F3F6FB"/>' +
+    '<circle cx="4.5" cy="5.4" r="0.95" fill="#FFFFFF" opacity="0.95"/>' +
+    '<circle cx="18.4" cy="6.6" r="3.3" fill="#94A0B1"/>' +
+    '<circle cx="18" cy="6.1" r="2.6" fill="#F3F6FB"/>' +
+    '<circle cx="17.3" cy="5.4" r="0.95" fill="#FFFFFF" opacity="0.95"/>',
   pdf: '<path d="M6 3h8l4 4v14H6z" fill="#FDEDEA" stroke="#E0553D" stroke-width="1.5" stroke-linejoin="round"/><path d="M14 3v4h4" fill="none" stroke="#E0553D" stroke-width="1.5" stroke-linejoin="round"/><text x="12" y="16" text-anchor="middle" font-size="6.4" font-weight="700" fill="#E0553D">PDF</text>',
   image: '<rect x="3.5" y="4.5" width="17" height="15" rx="2" fill="#E7F5EF" stroke="#2E9E6B" stroke-width="1.5"/><circle cx="9" cy="9.5" r="1.8" fill="#2E9E6B"/><path d="m4.5 17.5 5-5 3.5 3.5 3-3 4 4" fill="none" stroke="#2E9E6B" stroke-width="1.6" stroke-linejoin="round"/>',
   audio: '<path d="M9 17V6.8l9-2V15" fill="none" stroke="#A855C7" stroke-width="1.7" stroke-linejoin="round"/><circle cx="6.5" cy="17.2" r="2.5" fill="#A855C7"/><circle cx="15.5" cy="15.2" r="2.5" fill="#A855C7"/>',
@@ -1356,6 +1373,8 @@ async function api(url, opts, signal) {
   if (!res.ok) {
     const err = new Error(data.error || res.statusText);
     err.status = res.status;
+    // 后端用 code 标记“只读且补写权限失败”，只有这类错误才弹另存为。
+    err.code = data.code || "";
     err.retryAfter = Number(data.retry_after || res.headers.get("Retry-After") || 0) || 0;
     throw err;
   }
@@ -1769,6 +1788,16 @@ function initBrowserFloat() {
     toast(tx("目录面板已浮动"));
   });
 
+  // 双击顶栏：最大化 / 再次双击还原（跳过按钮与链接；最小化态交给单击还原）
+  head.addEventListener("dblclick", function (e) {
+    if (e.target.closest("button,input,a")) return;
+    if (minimized) restoreWin();
+    if (uiMode !== "float") floatAt(defaultRect());
+    e.preventDefault();
+    e.stopPropagation();
+    toggleMax();
+  });
+
   head.addEventListener("pointerdown", function (e) {
     if (uiMode !== "float" || minimized || e.target.closest("button,input,a")) return;
     const r = currentRect();
@@ -2075,9 +2104,18 @@ async function load(path, quiet) {
       img.alt = entry.name;
       img.src = withSid("/raw?path=" + q(entry.path)) + "&v=" + encodeURIComponent(entry.ts);
       const cap = document.createElement("span");
+      cap.className = "shot-name";
       cap.textContent = entry.name;
+      const meta = document.createElement("span");
+      meta.className = "chip-meta shot-meta";
+      const metaTag = document.createElement("span");
+      metaTag.className = "meta-tag";
+      metaTag.textContent = tx("图片");
+      meta.appendChild(metaTag);
+      meta.appendChild(document.createTextNode(" · " + fmtSize(entry.size) + " · " + entry.mtime));
       tile.appendChild(img);
       tile.appendChild(cap);
+      tile.appendChild(meta);
       addSelectBox(tile, entry);
       bindEntry(tile, entry);
       gallery.appendChild(tile);
@@ -2559,15 +2597,66 @@ function bindImageZoom(box, img) {
   reveal();
 }
 
+// 只读文本另存为弹窗：原路径补写权限失败后才打开；返回 {ok, path, data}。
+async function openTextSaveAsDialog(path, name, text) {
+  const box = $("textSaveAsBox");
+  const title = $("textSaveAsTitle");
+  const note = $("textSaveAsNote");
+  const input = $("textSaveAsName");
+  const okBtn = $("textSaveAsOk");
+  const cancelBtn = $("textSaveAsCancel");
+  const slash = Math.max(String(path || "").lastIndexOf("/"), String(path || "").lastIndexOf("\\"));
+  const dir = slash >= 0 ? String(path).substring(0, slash + 1) : "";
+  title.textContent = tx("只读文件无法添加写权限，是否另存为？");
+  note.textContent = name || String(path || "");
+  input.value = name || "copy.txt";
+  okBtn.disabled = false;
+
+  return await new Promise(function (resolve) {
+    const close = function () { box.classList.add("hidden"); };
+    const onSave = async function () {
+      const val = input.value.trim();
+      if (!val) { toast(tx("请输入文件名"), true); return; }
+      okBtn.disabled = true;
+      try {
+        const outPath = dir + val;
+        const data = await api("/api/file", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({path: outPath, text: text})
+        });
+        close();
+        toast(tx("已另存为") + " " + val);
+        resolve({ok: true, path: outPath, data: data});
+      } catch (err) {
+        toast(tx("另存为失败：") + err.message, true);
+        okBtn.disabled = false;
+      }
+    };
+    const onCancel = function () { close(); resolve({ok: false}); };
+    okBtn.onclick = onSave;
+    cancelBtn.onclick = onCancel;
+    input.onkeydown = function (ev) {
+      if (ev.key === "Enter") { ev.preventDefault(); onSave(); }
+      else if (ev.key === "Escape") { ev.preventDefault(); onCancel(); }
+    };
+    box.classList.remove("hidden");
+    input.focus();
+    const dot = input.value.lastIndexOf(".");
+    input.setSelectionRange(0, dot > 0 ? dot : input.value.length);
+  });
+}
+
 async function saveQuick(path, name, area) {
   const action = $("quickArchive");
   if (action) action.disabled = true;
+  const text = area.value;
   let saved = false;
   try {
     const data = await api("/api/file", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({path: path, text: area.value})
+      body: JSON.stringify({path: path, text: text})
     });
     $("quickName").textContent = name + " · " + fmtSize(data.size) + " · " + data.mtime;
     const mask = area.closest && area.closest(".mol-mask");
@@ -2576,8 +2665,22 @@ async function saveQuick(path, name, area) {
     toast("已存档 " + data.path);
     saved = true;
   } catch (err) {
-    toast(err.message, true);
-    if (action) action.disabled = false;
+    if (err.code === "READONLY_SAVE_AS") {
+      const result = await openTextSaveAsDialog(path, name, text);
+      if (result && result.ok) {
+        $("quickName").textContent = name + " · " + fmtSize(result.data.size) + " · " + result.data.mtime;
+        const mask = area.closest && area.closest(".mol-mask");
+        if (mask) clearDirty(mask);
+        if (action) action.disabled = true;
+        saved = true;
+      } else {
+        toast(tx("已取消另存为"), true);
+        if (action) action.disabled = false;
+      }
+    } else {
+      toast(err.message, true);
+      if (action) action.disabled = false;
+    }
   }
   return saved;
 }
@@ -2798,8 +2901,26 @@ function setMolArchiveEnabled(on) {
   if (btn) btn.disabled = !on;
   // 另存为按钮始终可点，不受是否打开结构影响 — 用户可以随时从当前视图存一份副本
 }
+// 是否有需要写回结构文件的改动。
+// 注意：结构文件自带的固定原子（POSCAR 的 Selective dynamics、XSD/XTD 的约束）
+// 在打开时就写进 MC.atomFixed，它们本来就在文件中，不能算作未存档改动，
+// 否则只旋转一下这类结构的视角也会在关闭时被询问存档。
+// 用户本次会话里真正改过固定状态会置 MC.fixDirty，用它来判断即可。
+function molHasStructChanges() {
+  if (!MC) return false;
+  return !!(Object.keys(MC.atomEdits || {}).length ||
+            Object.keys(MC.atomDeleted || {}).length ||
+            (MC.atomAdditions || []).length ||
+            Object.keys(MC.atomElementChanges || {}).length ||
+            MC.fixDirty);
+}
 function molMarkViewDirty() {
   if (!MC || !MC.viewDirtyArmed) return;
+  // 视角/投影/帧/样式/原子颜色/选中/测量等显示类改动实时写入 <结构>_mcta.json，
+  // 不再需要点“存档”，也不把浮窗标为未保存。
+  if (typeof molAutoSaveArchive === "function") molAutoSaveArchive();
+  // 只有增减原子/键、移动/删除、固定原子等需要写回结构文件的改动仍启用“存档”。
+  if (!molHasStructChanges()) return;
   const mask = maskOf("molView");
   if (mask) markDirty(mask, { type: "view" });
   setMolArchiveEnabled(true);
@@ -2852,6 +2973,8 @@ async function closeQuickWithConfirm() {
 async function closeStructureWithConfirm() {
   const mask = maskOf("molView");
   if (!mask) { closeStructure(); return; }
+  // 显示类改动为自动保存：关闭前把合并窗口里尚未落盘的改动立即写入。
+  if (typeof molAutoSaveArchive === "function") molAutoSaveArchive(true);
   // 先问存档（用户取消则返回，什么都不做）
   if (!(await resolveUnsaved([mask]))) return;
   // 存档/不保存后，再问另存为（cif/xyz + 有固定原子时）
@@ -3553,6 +3676,15 @@ function startTerminal() {
       e.stopPropagation();
       restoreWin();
     });
+    // 双击顶栏：最大化 / 再次双击还原（跳过按钮；最小化态交给单击还原）
+    head.addEventListener("dblclick", function (e) {
+      if (e.target.closest("button")) return;
+      if (minimized) restoreWin();
+      if (uiMode !== "float") floatAt(uiState.w ? uiState : defaultRect());
+      e.preventDefault();
+      e.stopPropagation();
+      toggleMax();
+    });
   }
 
   handles.forEach(function (h) {
@@ -4047,6 +4179,19 @@ function initModalFloating(mask) {
       if (!win0 || !win0.classList.contains("win-min")) return;
       if (e.target.closest("button")) return;
       if (e.target.closest("h2")) { e.stopPropagation(); restoreBtn.click(); }
+    });
+
+    // 双击顶栏：最大化 / 再次双击还原（跳过按钮；最小化态交给单击还原）。
+    // 复用 .max-btn 的点击逻辑，保持与按钮一致的几何记忆与 resize 处理。
+    head.addEventListener("dblclick", function (e) {
+      if (e.target.closest("button")) return;
+      const win0 = winOf(mask);
+      if (!win0 || win0.classList.contains("win-min")) return;
+      const maxBtn = mask.querySelector(".max-btn");
+      if (!maxBtn) return;
+      e.preventDefault();
+      e.stopPropagation();
+      maxBtn.click();
     });
 
     // 最小化：主体隐藏、只留顶栏，停靠页面下方
