@@ -943,17 +943,15 @@ mt.server -S</pre>
         <li><code>-v/-V/--version</code> 显示版本；<code>-h/--help</code> 显示帮助。</li>
         <li><code>-p/--port</code> 监听端口，默认 <code>9068</code>。</li>
         <li><code>-c/--socket</code> 启用 Unix socket 提供 HTTP（不监听 TCP），与 <code>-p</code> 互斥；配合 <code>-R</code> 时表示启用 Unix socket 转发，把远端网页服务转回本地端口。</li>
-        <li><code>-u/--u-path [PATH]</code> 指定 Unix socket 路径或文件名，本机、转发与远端渲染共用，默认 <code>~/.config/mcta/sock/mcta.sock</code>；只写文件名放到 <code>~/.config/mcta/sock</code>，路径不存在或不可用时回退到该目录，只有路径和文件名都正确才使用指定值；Windows 上忽略文件名前的路径，只取文件名放进该目录。</li>
-        <li>Windows 上 CPython 不提供 socket.AF_UNIX：本机 -c 优先使用 Winsock 原生 AF_UNIX，不可用时回退到仅本机可见的回环通道；socket 名仍用 -u 指定，-S -u 与 --status 用法不变。</li>
+        <li><code>-u/--u-path [PATH]</code> 指定 Unix socket 路径或文件名，本机、转发与远端渲染共用，默认 <code>~/.config/mcta/sock/mcta.sock</code>；只写文件名放到 <code>~/.config/mcta/sock</code>，路径不存在或不可用时回退到该目录，只有路径和文件名都正确才使用指定值；Windows 上忽略文件名前的路径，只取文件名放进该目录。Windows 上 CPython 不提供 socket.AF_UNIX：本机 -c 优先使用 Winsock 原生 AF_UNIX，不可用时回退到仅本机可见的回环通道；socket 名仍用 -u 指定，-S -u 与 --status 用法不变。</li>
         <li><code>-d/--run-dir</code> 本地模式指定运行目录（页面起点），默认当前目录；远程模式指定服务器上的目录，路径无效则使用 SSH 默认目录。</li>
         <li><code>-R/--ssh SPEC</code> 通过 SSH/SFTP 浏览远程服务器，支持 <code>u@h:22</code>、<code>u@h 22</code>、<code>u h 22</code>、<code>h 22</code>、<code>h</code>；用户名默认本机用户、端口默认 22。SSH 端口写在 <code>-R</code> 里，<code>-p</code> 仍是网页端口。启动前先进行非交互探测，优先本地私钥；没有可用密钥或密钥认证失败时直接提示输入密码，不再询问 y/N，自动转前台、<code>getpass</code> 不回显，90 秒未输入超时或按 Ctrl+Z 结束进程，密码不写命令行/环境变量/日志（只在服务内存中保留用于自动重连）。运行时自动补回 <code>diffie-hellman-group14-sha1</code>、<code>diffie-hellman-group1-sha1</code>、<code>ssh-rsa</code>，paramiko 3/5 均可连接老服务器，无需降级；连接断开会自动重建 SSH/SFTP 与终端 shell。</li>
         <li><code>-P/--r-port [PORT]</code> 配合 <code>-R</code>：远端 mt.server 监听 TCP PORT，转回本地 <code>-p</code>；不带端口时用 <code>9071</code>；远端只监听回环地址，默认启用 token（可加 <code>-N</code> 关闭）。</li>
         <li><code>-D/--dept [RPORT [LPORT]]</code> 配合 <code>-R</code> 使用 SSH 自带 SOCKS5 把本机网络共享给远端：本机 <code>ssh -D</code> 建立 SOCKS5（出口本机），再经 <code>ssh -R</code> 转发到远端回环端口。端口顺序为远端、本地，可跟 0/1/2 个数字，默认远端 <code>9070</code>、本地 <code>9069</code>；远端程序设置 <code>ALL_PROXY=socks5h://127.0.0.1:REMOTE_PORT</code> 即可走本机网络。</li>
-        <li><code>-f/--serve</code> 在当前终端里直接运行服务（默认转入后台）；<code>-S/--stop</code> 停止后台服务，<code>-S -p 端口</code> 只停该端口，<code>-S -c</code> 只停全部 -c 服务，<code>-S --all</code> 停止当前用户所有端口与 Unix socket 的服务；<code>--status</code> 列出当前用户所有 mt.server 服务，并显示运行模式与网页连接数。</li>
+        <li><code>-f/--serve</code> 在当前终端里直接运行服务（默认转入后台）；<code>-S/--stop</code> 停止后台服务，<code>-S -p <span>端口</span></code> 只停该端口，<code>-S -c</code> 只停全部 -c 服务，<code>-S --all</code> 停止当前用户所有端口与 Unix socket 的服务；<code>--status</code> 列出当前用户所有 mt.server 服务，并显示运行模式与网页连接数。</li>
+        <li><code>--no-hup</code> 忽略 SIGHUP，不跟随终端退出；只能用 -S（-S -p / -S -c）或 -S --all 终止。</li>
         <li><code>-N/--no-token</code> 不启用 token 鉴权，直接用地址和端口访问；<code>-L/--host</code> 监听地址，默认只监听本机 <code>127.0.0.1</code>，也接受 <code>::1</code>、<code>::</code> 等 IPv6 地址。这两项都要在终端输入 <code>yes</code>/<code>YES</code> 才能启动，同时使用时需输入两次。</li>
-        <li>软链接与上级目录不再限制在运行目录之内：软链接指向外部目录、路径中含 <code>..</code> 时，只要运行 mt.server 的用户对该目录或文件有系统权限，就能打开读取；权限不足时接口返回 403。</li>
         <li><code>-o/--log [PATH]</code> 输出日志文件；默认不写日志。<code>-o</code> 不带参数时写到当前目录的 <code>mcta-server-&lt;port&gt;.log</code>，也可给出目录或文件名，已存在的同名文件会被覆盖。</li>
-        <li>3D 查看器的键粗、深度雾、晶胞棱，可在结构窗口空白处右键打开的“样式设置”弹窗中调整；左下角坐标轴的长度、颜色和样式在坐标轴区域右键调整，它只跟随结构旋转、长度固定。修改即时生效；在原子上右键可单独调整该原子的颜色和大小。</li>
       </ul>
       <h2 class="sec-title">要点</h2>
       <ul class="plain">
@@ -1032,7 +1030,7 @@ mt.server -S</pre>
 
       <h2 class="sec-title">远程访问：SSH 端口转发</h2>
       <p style="margin:0 0 6px">
-        远程服务器不必把网页端口对外开放。先在服务器上进入要浏览的目录运行 mt.server -p 9068，保持默认的 127.0.0.1 监听；再在本地计算机用 SSH 把远程的 9068 端口转发到本地的 9068，本地浏览器就能像访问本地服务一样打开页面。SSH 命令里要写远程登录用户名和 SSH 端口（示例 -p 22 user@remote，22 是 SSH 端口，不是网页端口）。链路全程走 SSH 加密通道，远程网页服务只监听回环地址。
+        远程服务器不必把网页端口对外开放。先在服务器上进入要浏览的目录运行 mt.server -p 9071，保持默认的 127.0.0.1 监听；再在本地计算机用 SSH 把远程的 9071 端口转发到本地的 9068，本地浏览器就能像访问本地服务一样打开页面。SSH 命令里要写远程登录用户名和 SSH 端口（示例 -p 2222 u@remote，2222 是 SSH 端口，不是网页端口）。链路全程走 SSH 加密通道，远程网页服务只监听回环地址。
       </p>
       <p style="margin:0 0 6px">
         以上转发可以自动完成：使用 <code>mt.server -R user@host -P -p 9068</code>，远端 mt.server 只监听回环地址 9071，本地 9068 端口经 <code>ssh -L</code> 转发，<b>默认启用 token，可加 -N 关闭</b>；或使用 <code>mt.server -R user@host -c -p 9068</code>，远端只开 Unix socket（默认 <code>~/.config/mcta/sock/mcta.sock</code>，可用 <code>-u PATH</code> 或 <code>--u-path PATH</code> 改），token 可选，加 <code>-N</code> 则关闭。两种方式都会先在远端检测 mt.server，远端不写日志、输出全部回传本地；本地端口被占用或远端启动失败会报错退出，本地 Ctrl+C 结束时远端进程也会退出。启用 token 时由远端生成本地显示。
@@ -1064,7 +1062,7 @@ mt.server -S</pre>
             <text x="372" y="86" text-anchor="middle" class="t-label">SSH 端口转发</text>
             <text x="372" y="108" text-anchor="middle" class="t-mono">ssh -L 9068:127.0.0.1:9071</text>
             <text x="372" y="130" text-anchor="middle" class="t-mono">或 ssh -L 9068:/PATH/mcta.sock</text>
-            <text x="372" y="152" text-anchor="middle" class="t-mono">-p 22 user@remote</text>
+            <text x="372" y="152" text-anchor="middle" class="t-mono">-p 2222 u@remote</text>
             <line x1="496" y1="110" x2="528" y2="110" stroke="#3b57d1" stroke-width="2.5" marker-end="url(#tunnelArrow)"/>
             <text x="372" y="190" text-anchor="middle" class="t-sub">加密通道</text>
           </g>
@@ -1072,30 +1070,30 @@ mt.server -S</pre>
             <rect x="532" y="46" width="164" height="140" rx="10" fill="#ffffff" stroke="#c5ccd8" stroke-width="2"/>
             <rect x="544" y="56" width="140" height="32" rx="5" fill="#f1f4f9" stroke="#c5ccd8"/>
             <circle cx="558" cy="72" r="4" fill="#57a55b"/>
-            <text x="620" y="76" text-anchor="middle" class="t-mono">ssh user@remote:22</text>
+            <text x="620" y="76" text-anchor="middle" class="t-mono">ssh u@remote:2222</text>
             <rect x="544" y="94" width="140" height="32" rx="5" fill="#f1f4f9" stroke="#c5ccd8"/>
             <circle cx="558" cy="110" r="4" fill="#3b57d1"/>
-            <text x="620" y="114" text-anchor="middle" class="t-mono">mt.server :9068</text>
+            <text x="620" y="114" text-anchor="middle" class="t-mono">mt.server :9071</text>
             <rect x="544" y="132" width="140" height="32" rx="5" fill="#f1f4f9" stroke="#c5ccd8"/>
             <circle cx="558" cy="148" r="4" fill="#e7b13a"/>
             <text x="620" y="152" text-anchor="middle" class="t-mono">SFTP / PTY</text>
-            <text x="614" y="218" text-anchor="middle" class="t-label">远程服务器 user@remote:22</text>
-            <text x="614" y="240" text-anchor="middle" class="t-sub">开放 9068 端口（127.0.0.1）</text>
+            <text x="614" y="218" text-anchor="middle" class="t-label">远程服务器 u@remote:2222</text>
+            <text x="614" y="240" text-anchor="middle" class="t-sub">开放 9071 端口（127.0.0.1）</text>
             <text x="614" y="262" text-anchor="middle" class="t-sub">文件与终端由服务器处理</text>
           </g>
         </svg>
-        <figcaption>本地浏览器经 SSH 加密隧道访问远程 mt.server；SSH 用户名与端口写在 ssh 命令中（示例 user@remote:22，22 是 SSH 端口），远程 mt.server 监听 127.0.0.1:9068。</figcaption>
+        <figcaption>本地浏览器经 SSH 加密隧道访问远程 mt.server；SSH 用户名与端口写在 ssh 命令中（示例 u@remote:2222，2222 是 SSH 端口），远程 mt.server 监听 127.0.0.1:9071。</figcaption>
       </figure>
       <ol class="tunnel-steps">
-        <li>远程服务器：进入要浏览的目录，前台运行服务并记下 token：<code>ssh -p 22 user@remote</code>，<code>cd /path/to/project</code>，<code>mt.server -f</code>。</li>
-        <li>本地计算机：建立端口转发并保持这个终端开启：<code>ssh -N -L 9068:127.0.0.1:9068 -p 22 user@remote</code>。</li>
+        <li>远程服务器：进入要浏览的目录，前台运行服务并记下 token：<code>ssh -p 2222 u@remote</code>，<code>cd /path/to/project</code>，<code>mt.server -f</code>。</li>
+        <li>本地计算机：建立端口转发并保持这个终端开启：<code>ssh -N -L 9068:127.0.0.1:9071 -p 2222 u@remote</code>。</li>
         <li>本地浏览器打开远程打印的带 token 地址：<code>http://127.0.0.1:9068/?t=&lt;token&gt;</code>。</li>
       </ol>
       <ul class="plain">
         <li>第一条命令在远程服务器执行；-f 表示在当前终端前台运行并持续显示地址与 token，关闭终端服务即停止，需要长期运行可放进 tmux 或 screen。</li>
-        <li>第二条命令在本地计算机执行；-N 只建立转发、不启动远程 shell，-p 22 是远程 SSH 端口、user@remote 是登录用户名与主机，-L 9068:127.0.0.1:9068 表示把本机 9068 的请求经 SSH 转到远程服务器的 127.0.0.1:9068。保持这个终端开启。</li>
+        <li>第二条命令在本地计算机执行；-N 只建立转发、不启动远程 shell，-p 2222 是远程 SSH 端口、u@remote 是登录用户名与主机，-L 9068:127.0.0.1:9071 表示把本机 9068 的请求经 SSH 转到远程服务器的 127.0.0.1:9071。保持这个终端开启。</li>
         <li>本地浏览器打开远程打印的带 token 地址；token 每次重启都会更换，重启后记得更新链接。</li>
-        <li>本地端口可以换，例如用 -L 18068:127.0.0.1:9068 时访问 http://127.0.0.1:18068/?t=… ；远程服务端口用 -p 修改时，转发目标端口要跟着改。</li>
+        <li>本地端口可以换，例如用 -L 18068:127.0.0.1:9071 时访问 http://127.0.0.1:18068/?t=… ；远程服务端口用 -p 修改时，转发目标端口要跟着改。</li>
         <li>这种方式与 -R 不同：-R 由本机的服务通过 SSH 去浏览远程文件；端口转发则是把远程运行的 mt.server 页面搬到本机浏览器，远程终端与文件仍由服务器上的服务处理。</li>
       </ul>
 
@@ -1129,6 +1127,7 @@ mt.server -S</pre>
           </tbody>
         </table>
       </div>
+      <p>3D 查看器的键粗、深度雾、晶胞棱，可在结构窗口空白处右键打开的“样式设置”弹窗中调整；左下角坐标轴的长度、颜色和样式在坐标轴区域右键调整，它只跟随结构旋转、长度固定。修改即时生效；在原子上右键可单独调整该原子的颜色和大小。</p>
 
       <h2 class="sec-title">工具栏按钮</h2>
       <div class="card table-card">
@@ -1401,21 +1400,19 @@ mt.server -S</pre>
       "时表示启用 Unix socket 转发，把远端网页服务转回本地端口。": " enables Unix socket forwarding, bringing the remote web service back to a local port.",
       "指定 Unix socket 路径或文件名，本机、转发与远端渲染共用，默认": "Unix socket path or file name, shared by the local service, forwarding and remote rendering, default ",
       "；只写文件名放到": "; a bare file name is placed in ",
-      "，路径不存在或不可用时回退到该目录，只有路径和文件名都正确才使用指定值；Windows 上忽略文件名前的路径，只取文件名放进该目录。": ", a missing or unusable directory falls back to that directory, and the given path is used only when both directory and file name are valid; on Windows the path before the file name is ignored and only the file name is placed in that directory.",
-      "Windows 上 CPython 不提供 socket.AF_UNIX：本机 -c 优先使用 Winsock 原生 AF_UNIX，不可用时回退到仅本机可见的回环通道；socket 名仍用 -u 指定，-S -u 与 --status 用法不变。": "CPython on Windows has no socket.AF_UNIX: local -c prefers native Winsock AF_UNIX and falls back to a local-only loopback endpoint when unavailable; the socket name is still set with -u, and -S -u / --status work as before.",
+      "，路径不存在或不可用时回退到该目录，只有路径和文件名都正确才使用指定值；Windows 上忽略文件名前的路径，只取文件名放进该目录。Windows 上 CPython 不提供 socket.AF_UNIX：本机 -c 优先使用 Winsock 原生 AF_UNIX，不可用时回退到仅本机可见的回环通道；socket 名仍用 -u 指定，-S -u 与 --status 用法不变。": ", a missing or unusable directory falls back to that directory, and the given path is used only when both directory and file name are valid; on Windows the path before the file name is ignored and only the file name is placed in that directory. CPython on Windows has no socket.AF_UNIX: local -c prefers native Winsock AF_UNIX and falls back to a local-only loopback endpoint when unavailable; the socket name is still set with -u, and -S -u / --status work as before.",
       "在当前终端里直接运行服务（默认转入后台）；": "run the service in the current terminal (background by default); ",
       "停止后台服务，": "stop the background service, ",
       "只停该端口，": "stops only that port, ",
       "只停全部 -c 服务，": "stops only the -c Unix socket services, ",
       "停止当前用户所有端口与 Unix socket 的服务；": "stops every service of the current user on any port and on Unix sockets; ",
       "列出当前用户所有 mt.server 服务，并显示运行模式与网页连接数。": "list all mt.server services for the current user, with their run modes and web connection counts.",
+      "忽略 SIGHUP，不跟随终端退出；只能用 -S（-S -p / -S -c）或 -S --all 终止。": "ignore SIGHUP and do not exit with the terminal; only -S (-S -p / -S -c) or -S --all can stop it.",
       "不启用 token 鉴权，直接用地址和端口访问；": "disable token authentication and access directly by address and port; ",
       "监听地址，默认只监听本机": "listen address; by default it only listens on",
       "，也接受": ", and also accepts ",
       "等 IPv6 地址。这两项都要在终端输入": "and other IPv6 addresses. Both options require typing",
       "才能启动，同时使用时需输入两次。": "to start; using both requires two confirmations.",
-      "软链接与上级目录不再限制在运行目录之内：软链接指向外部目录、路径中含": "Symlinks and parent-directory references are no longer confined to the run directory: when a symlink points outside or the path contains ",
-      "时，只要运行 mt.server 的用户对该目录或文件有系统权限，就能打开读取；权限不足时接口返回 403。": " the target can be opened and read as long as the user running mt.server has the system permissions for that file or directory; requests are rejected with 403 when permissions are insufficient.",
       "输出日志文件；默认不写日志。": "write a log file; no log by default. ",
       "不带参数时写到当前目录的": "without a path writes",
       "，也可给出目录或文件名，已存在的同名文件会被覆盖。": " in the current directory; a directory or file name may also be given, and an existing file of the same name is overwritten.",
@@ -1459,28 +1456,28 @@ mt.server -S</pre>
       "通道二：目录浏览走(paramiko) SSH/SFTP 连接，列表有 1 秒短缓存，上传/删除后自动失效。": "Channel 2: directory browsing uses a (paramiko) SSH/SFTP connection with a 1-second list cache, invalidated after writes.",
       "通道四：终端是另一条 SSH PTY 连接，与文件传输互不阻塞，断线自动重建。": "Channel 4: the terminal is a separate SSH PTY connection, independent of file transfers and reconnected automatically.",
       "远程访问：SSH 端口转发": "Remote access: SSH port forwarding",
-      "远程服务器不必把网页端口对外开放。先在服务器上进入要浏览的目录运行 mt.server -p 9068，保持默认的 127.0.0.1 监听；再在本地计算机用 SSH 把远程的 9068 端口转发到本地的 9068，本地浏览器就能像访问本地服务一样打开页面。SSH 命令里要写远程登录用户名和 SSH 端口（示例 -p 22 user@remote，22 是 SSH 端口，不是网页端口）。链路全程走 SSH 加密通道，远程网页服务只监听回环地址。": "The remote server does not need to expose its web port. Run mt.server -p 9068 on the server in the directory you want to browse and keep the default 127.0.0.1 binding; then on your local machine use SSH to forward the remote port 9068 to local port 9068, and the local browser opens the page just like a local service. Put the remote login user and SSH port in the SSH command (example -p 22 user@remote, where 22 is the SSH port, not the web port). The whole link goes through an encrypted SSH tunnel and the remote web service listens on loopback only.",
+      "远程服务器不必把网页端口对外开放。先在服务器上进入要浏览的目录运行 mt.server -p 9071，保持默认的 127.0.0.1 监听；再在本地计算机用 SSH 把远程的 9071 端口转发到本地的 9068，本地浏览器就能像访问本地服务一样打开页面。SSH 命令里要写远程登录用户名和 SSH 端口（示例 -p 2222 u@remote，2222 是 SSH 端口，不是网页端口）。链路全程走 SSH 加密通道，远程网页服务只监听回环地址。": "The remote server does not need to expose its web port. Run mt.server -p 9071 on the server in the directory you want to browse and keep the default 127.0.0.1 binding; then on your local machine use SSH to forward the remote port 9071 to local port 9068, and the local browser opens the page just like a local service. Put the remote login user and SSH port in the SSH command (example -p 2222 u@remote, where 2222 is the SSH port, not the web port). The whole link goes through an encrypted SSH tunnel and the remote web service listens on loopback only.",
       "本地计算机": "Local computer",
       "浏览器": "Browser",
       "SSH 端口转发": "SSH port forwarding",
       "或 ssh -L 9068:/PATH/mcta.sock": "or ssh -L 9068:/PATH/mcta.sock",
       "加密通道": "Encrypted tunnel",
       "远程服务器": "Remote server",
-      "远程服务器 user@remote:22": "Remote server user@remote:22",
-      "开放 9068 端口（127.0.0.1）": "Port 9068 open (127.0.0.1)",
+      "远程服务器 u@remote:2222": "Remote server u@remote:2222",
+      "开放 9071 端口（127.0.0.1）": "Port 9071 open (127.0.0.1)",
       "文件与终端由服务器处理": "Files and terminal handled on the server",
       "本地浏览器经 SSH 加密隧道访问远程 mt.server，两端端口均为 9068。": "The local browser reaches the remote mt.server through an encrypted SSH tunnel; both ends use port 9068.",
-      "本地浏览器经 SSH 加密隧道访问远程 mt.server；SSH 用户名与端口写在 ssh 命令中（示例 user@remote:22，22 是 SSH 端口），远程 mt.server 监听 127.0.0.1:9068。": "The local browser reaches the remote mt.server through an encrypted SSH tunnel; the SSH user and port go in the ssh command (example user@remote:22, where 22 is the SSH port), and the remote mt.server listens on 127.0.0.1:9068.",
+      "本地浏览器经 SSH 加密隧道访问远程 mt.server；SSH 用户名与端口写在 ssh 命令中（示例 u@remote:2222，2222 是 SSH 端口），远程 mt.server 监听 127.0.0.1:9071。": "The local browser reaches the remote mt.server through an encrypted SSH tunnel; the SSH user and port go in the ssh command (example u@remote:2222, where 2222 is the SSH port), and the remote mt.server listens on 127.0.0.1:9071.",
       "远程服务器：进入要浏览的目录，前台运行服务并记下 token：": "On the remote server: enter the directory to browse, run the service in the foreground and note the token: ",
       "本地计算机：建立端口转发并保持这个终端开启：": "On the local computer: set up port forwarding and keep this terminal open: ",
       "本地浏览器打开远程打印的带 token 地址：": "Open the token-bearing address printed on the remote side in the local browser: ",
       "# 1) 远程服务器：进入要浏览的目录，前台运行服务并记下 token": "# 1) On the remote server: enter the directory to browse, run the service in the foreground and note the token",
-      "# 2) 本地计算机：把远程 9068 转发到本地 9068（保持终端开启）": "# 2) On the local computer: forward remote 9068 to local 9068 (keep this terminal open)",
+      "# 2) 本地计算机：把远程 9071 转发到本地 9068（保持终端开启）": "# 2) On the local computer: forward remote 9071 to local 9068 (keep this terminal open)",
       "# 3) 本地浏览器打开（token 用远程打印的那个）": "# 3) Open in the local browser (use the token printed on the remote side)",
       "第一条命令在远程服务器执行；-f 表示在当前终端前台运行并持续显示地址与 token，关闭终端服务即停止，需要长期运行可放进 tmux 或 screen。": "The first command runs on the remote server; -f runs the service in the foreground and keeps showing the address and token. Closing the terminal stops the service; for long-running use, put it in tmux or screen.",
-      "第二条命令在本地计算机执行；-N 只建立转发、不启动远程 shell，-p 22 是远程 SSH 端口、user@remote 是登录用户名与主机，-L 9068:127.0.0.1:9068 表示把本机 9068 的请求经 SSH 转到远程服务器的 127.0.0.1:9068。保持这个终端开启。": "The second command runs on the local computer; -N only sets up forwarding without starting a remote shell, -p 22 is the remote SSH port and user@remote is the login user and host, and -L 9068:127.0.0.1:9068 forwards local port 9068 over SSH to 127.0.0.1:9068 on the remote server. Keep this terminal open.",
+      "第二条命令在本地计算机执行；-N 只建立转发、不启动远程 shell，-p 2222 是远程 SSH 端口、u@remote 是登录用户名与主机，-L 9068:127.0.0.1:9071 表示把本机 9068 的请求经 SSH 转到远程服务器的 127.0.0.1:9071。保持这个终端开启。": "The second command runs on the local computer; -N only sets up forwarding without starting a remote shell, -p 2222 is the remote SSH port and u@remote is the login user and host, and -L 9068:127.0.0.1:9071 forwards local port 9068 over SSH to 127.0.0.1:9071 on the remote server. Keep this terminal open.",
       "本地浏览器打开远程打印的带 token 地址；token 每次重启都会更换，重启后记得更新链接。": "Open the token-bearing address printed by the remote service in the local browser; the token changes on every restart, so update the link after restarting.",
-      "本地端口可以换，例如用 -L 18068:127.0.0.1:9068 时访问 http://127.0.0.1:18068/?t=… ；远程服务端口用 -p 修改时，转发目标端口要跟着改。": "The local port can be changed, e.g. with -L 18068:127.0.0.1:9068 visit http://127.0.0.1:18068/?t=… ; when you change the remote service port with -p, update the forwarding target port to match.",
+      "本地端口可以换，例如用 -L 18068:127.0.0.1:9071 时访问 http://127.0.0.1:18068/?t=… ；远程服务端口用 -p 修改时，转发目标端口要跟着改。": "The local port can be changed, e.g. with -L 18068:127.0.0.1:9071 visit http://127.0.0.1:18068/?t=… ; when you change the remote service port with -p, update the forwarding target port to match.",
       "这种方式与 -R 不同：-R 由本机的服务通过 SSH 去浏览远程文件；端口转发则是把远程运行的 mt.server 页面搬到本机浏览器，远程终端与文件仍由服务器上的服务处理。": "This differs from -R: with -R, the local service browses remote files over SSH; port forwarding instead brings the remote mt.server page to the local browser, while the remote terminal and files are still handled by the service on the server.",
       "本地模式指定运行目录（页面起点），默认当前目录；远程模式指定服务器上的目录，路径无效则使用 SSH 默认目录。": "in local mode sets the run directory (page start), current directory by default; in remote mode sets the directory on the server, and an invalid path uses the SSH default directory.",
       "通过 SSH/SFTP 浏览远程服务器，支持": "browse a remote server over SSH/SFTP, supporting",
@@ -1520,10 +1517,11 @@ mt.server -S</pre>
       "改），token 可选，加": "); token is optional and adding ",
       "则关闭。两种方式都会先在远端检测 mt.server，远端不写日志、输出全部回传本地；本地端口被占用或远端启动失败会报错退出，本地 Ctrl+C 结束时远端进程也会退出。启用 token 时由远端生成本地显示。": " disables it. Both modes first check that remote mt.server exists, write no remote log and show all output locally; they fail with a clear error if the local port is busy or the remote service cannot start, and stop the remote process when the local tunnel exits with Ctrl+C. With token enabled it is generated on the remote host for local display.",
       "配合": "with ",
+      "端口": "PORT",
       "：远端 mt.server 监听 TCP PORT，转回本地": ": the remote mt.server listens on TCP PORT, forwarded back to local ",
       "；不带端口时用": "; use ",
       "；远端只监听回环地址，默认启用 token（可加": "; the remote host listens on loopback only, with token enabled by default (add ",
-      " 关闭）。": " to disable).",
+      "关闭）。": " to disable).",
       "使用 SSH 自带 SOCKS5 把本机网络共享给远端：本机": "uses SSH's built-in SOCKS5 to share the local network with the remote host: a local ",
       "建立 SOCKS5（出口本机），再经": "opens SOCKS5 (exiting locally), then ",
       "转发到远端回环端口。端口顺序为远端、本地，可跟 0/1/2 个数字，默认远端": "forwards it to a remote loopback port. Ports are given in the order remote, local; 0, 1 or 2 numbers may follow, remote defaulting to ",
@@ -2055,7 +2053,7 @@ mt.server -S</pre>
   -v, -V, --version     显示版本号（各子命令同样支持）`;
 
     /* 兜底值与当前 mcta/__init__.py 一致；file:// 打开或 fetch 失败时 -v 仍显示正确版本 */
-    let VERSION = 'McTa (Meta Crystal Toolkit & Analysis) 0.1.4';
+    let VERSION = 'McTa (Meta Crystal Toolkit & Analysis) 0.1.5';
 
     /* 版本号以 mcta/__init__.py 为准；站点与包同根目录时可直接读取 */
     fetch('mcta/__init__.py').then(function (r) {
@@ -2709,7 +2707,7 @@ options:
     const FILE_TEXT = {
       '/home/demo/mcta/README.md': ['# mcta', '', 'McTa (Meta Crystal Toolkit & Analysis).', '', 'pip install mcta', 'mt -h'],
       '/home/demo/mcta/pyproject.toml': ['[build-system]', 'requires = ["setuptools>=77", "wheel"]', '', '[project]', 'name = "mcta"', 'requires-python = ">=3.9"', 'dynamic = ["version"]'],
-      '/home/demo/mcta/mcta/__init__.py': ['"""McTa —— Meta Crystal Toolkit & Analysis"""', '', '__version__ = "0.1.4"', '', '', 'def version_string() -> str:', '    """统一的 -V 输出格式。"""'],
+      '/home/demo/mcta/mcta/__init__.py': ['"""McTa —— Meta Crystal Toolkit & Analysis"""', '', '__version__ = "0.1.5"', '', '', 'def version_string() -> str:', '    """统一的 -V 输出格式。"""'],
       '/home/demo/mcta/mcta/server/_cli.py': ['"""mt.server：CLI、进程管理与服务入口"""', '', 'from mcta import version_string', 'from ._handlers import _Server, _make_handler', 'from ._structure import ( ... )', 'from ._terminal import ( ... )'],
       '/home/demo/mcta/mcta/server/_handlers.py': ['"""HTTP 路由、文件服务与内嵌页面（PAGE）"""', '', 'PAGE = """<!doctype html>..."""', '', 'class _Server(BaseHTTPRequestHandler):', '    def do_GET(self): ...'],
       '/home/demo/mcta/mcta/server/_remote.py': ['"""mt.server 的 SSH/SFTP 后端（-R/--ssh）"""', '', 'def parse_ssh_spec(parts): ...', 'def connect(spec, password=None): ...', 'class RemoteFS:', '    def list_entries(self, path): ...', 'class _RemoteTerminal:', '    def _open_channel(self): ...'],
@@ -3181,12 +3179,12 @@ options:
     const UI_KEY = 'mcta-term-ui';
     const TR = IS_EN ? {
       min: 'Minimize', max: 'Maximize', restore: 'Restore', restoreSize: 'Restore size',
-      dock: 'Dock to sidebar', hint: 'Click the terminal header to open a floating window',
+      dock: 'Dock to sidebar', hint: 'Click the header to float; double-click a floating header to maximize/restore',
       copied: 'Selection copied', pasted: 'Pasted from clipboard',
       empty: 'Clipboard is empty', denied: 'Clipboard access denied'
     } : {
       min: '最小化', max: '最大化', restore: '还原', restoreSize: '还原大小',
-      dock: '还原到侧栏', hint: '点击终端顶端栏可浮动为小窗口',
+      dock: '还原到侧栏', hint: '点击顶端栏可浮动；浮窗顶栏双击可最大化/还原',
       copied: '已复制选中文字', pasted: '已粘贴剪切板内容',
       empty: '剪切板为空', denied: '无法读取剪切板'
     };
@@ -3469,6 +3467,14 @@ options:
         if (!minimized || e.target.closest('button')) return;
         e.stopPropagation();
         restoreWin();
+      });
+      // 浮窗顶栏双击最大化，再次双击还原（与 mt.server 浮窗一致）
+      head.addEventListener('dblclick', function (e) {
+        if (e.target.closest && e.target.closest('button')) return;
+        if (uiMode !== 'float' || minimized) return;
+        e.preventDefault();
+        e.stopPropagation();
+        toggleMax();
       });
     }
 

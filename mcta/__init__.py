@@ -3,7 +3,7 @@
 import os
 import platform
 
-__version__ = "0.1.4"
+__version__ = "0.1.5"
 
 
 def version_string() -> str:
