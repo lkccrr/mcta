@@ -6634,6 +6634,31 @@ var MOL_SAVE_AS_FORMATS_ALL = [
   { value: "xtd",    label: "xtd" }
 ];
 
+// 收集当前未写回结构文件的编辑（移动/删除/改元素/新增/晶胞）。
+// /api/structure/edit 与 /api/structure/saveas 共用同一套字段；另存为带上它
+// 才能保存“当前看到的结构”，而不是磁盘上未修改的源文件。
+function molPendingEditPayload() {
+  const moves = Object.keys(MC.atomEdits || {}).map(function (k) {
+    const parts = k.split(":"), p = MC.atomEdits[k];
+    return { index: Number(parts[1]), x: p.x, y: p.y, z: p.z, coord: "cart" };
+  });
+  const deletions = Object.keys(MC.atomDeleted || {}).map(function (k) {
+    return Number(k.split(":")[1]);
+  });
+  const elements = Object.keys(MC.atomElementChanges || {}).map(function (k) {
+    const parts = k.split(":");
+    return { index: Number(parts[1]), elem: MC.atomElementChanges[k] };
+  });
+  const additions = (MC.atomAdditions || []).map(function (a) {
+    // 写回接口显式声明分数坐标，避免把 f 值当笛卡尔 Å 写进结构文件。
+    return { elem: a.elem, index: a.index, fx: a.fx, fy: a.fy, fz: a.fz, coord: "frac" };
+  });
+  return {
+    moves: moves, deletions: deletions, elements: elements, additions: additions,
+    cell: MC.cell ? MC.cell.map(function (v) { return v.slice(); }) : null
+  };
+}
+
 async function molOpenSaveAsDialog(opts) {
   opts = opts || {};
   var box = $("molSaveAsBox");
@@ -6683,7 +6708,10 @@ async function molOpenSaveAsDialog(opts) {
     var onSave = async function () {
       var val = input.value.trim();
       if (!val) { closeSaveAs(); resolve(false); return; }
-      var body = { path: sourcePath, out: val };
+      // 另存为保存当前显示状态：带上尚未写回源文件的原子编辑与固定标记。
+      var body = molPendingEditPayload();
+      body.path = sourcePath;
+      body.out = val;
       if (fixedFlags) body.fixed = fixedFlags;
       try {
         await api("/api/structure/saveas", {

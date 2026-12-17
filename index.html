@@ -912,10 +912,13 @@ mt.mc -c xy-square -x 64 -y 64 -p 1 -t 5 20 0.5 -S 42</pre>
       <h2 class="sec-title">常用命令</h2>
       <pre>mt.sh x POSCAR
 mt.sh kb POSCAR 2 2 1
-mt.sh sy POSCAR</pre>
+mt.sh sy POSCAR
+mt.sh cd pwd
+mt.sh 1 cd cp CONTCAR POSCAR</pre>
       <h2 class="sec-title">要点</h2>
       <ul class="plain">
         <li><code>x</code> 应变扫描，<code>kb</code> 构造超胞，<code>sy</code> 做对称性分析。</li>
+        <li><code>cd</code> 在当前目录执行其后所跟的命令；写成 <code>mt.sh N cd</code> 则在第 N 层每个子目录里各执行一次，便于批量操作。管道、重定向等复杂命令用 <code>bash -c '...'</code>。</li>
         <li>当前目录存在同名脚本时优先使用，便于本地定制。</li>
       </ul>
 
@@ -1388,6 +1391,8 @@ mt.server -S</pre>
       "应变扫描，": "strain scans, ",
       "构造超胞，": "builds supercells, ",
       "做对称性分析。": "runs symmetry analysis.",
+      "在当前目录执行其后所跟的命令；写成": "runs the command that follows it in the current directory; writing ",
+      "则在第 N 层每个子目录里各执行一次，便于批量操作。管道、重定向等复杂命令用": " runs it once in every subdirectory at level N below the current directory, which is handy for batch operations; use ",
       "当前目录存在同名脚本时优先使用，便于本地定制。": "A script with the same name in the current directory is used first, which makes local customization easy.",
       "文件与终端 · 浏览器界面": "Files & terminal · Browser UI",
       "在本地开一个网页服务：浏览目录、编辑文本、查看图片；以当前用户身份运行，文件浏览按系统权限开放，软链接与上级目录不再受限，并在页面里使用和 SSH 一致的交互式终端。加 -R/--ssh 后可直接浏览远程服务器：目录与文件走独立的 SFTP 连接，终端使用另一条 SSH 连接。": "Start a local web service: browse directories, edit text, view images; it runs as the current user, opens file browsing according to system permissions with no restriction on symlinks or parent directories, and provides an interactive terminal identical to SSH in the page. With -R/--ssh it can browse a remote server directly: directories and files use a dedicated SFTP connection, while the terminal uses a separate SSH connection.",
@@ -2053,7 +2058,7 @@ mt.server -S</pre>
   -v, -V, --version     显示版本号（各子命令同样支持）`;
 
     /* 兜底值与当前 mcta/__init__.py 一致；file:// 打开或 fetch 失败时 -v 仍显示正确版本 */
-    let VERSION = 'McTa (Meta Crystal Toolkit & Analysis) 0.1.5';
+    let VERSION = 'McTa (Meta Crystal Toolkit & Analysis) 0.1.6';
 
     /* 版本号以 mcta/__init__.py 为准；站点与包同根目录时可直接读取 */
     fetch('mcta/__init__.py').then(function (r) {
@@ -2316,6 +2321,7 @@ mt.server -S</pre>
   sh: `mt.sh — 执行内置、自定义或随包脚本
   mt.sh                  列出可用脚本及来源
   mt.sh NAME [args...]   执行 NAME 脚本（如 mt.sh xy），参数原样转发
+  mt.sh N NAME [args...] 在第 N 层每个子目录里各执行一次（如 mt.sh 1 cd pwd）
   查找顺序：./NAME.sh → $MT_SH_SCRIPTS → 随包 scripts/；NAME 只是脚本名，不接受路径
 `,
 
@@ -2623,6 +2629,7 @@ options:
   sh: `mt.sh — run built-in, custom or bundled scripts
   mt.sh                  list available scripts and their source
   mt.sh NAME [args...]   run NAME.sh (e.g. mt.sh xy), forwarding arguments
+  mt.sh N NAME [args...] run once in every subdirectory at level N (e.g. mt.sh 1 cd pwd)
   Lookup order: ./NAME.sh -> $MT_SH_SCRIPTS -> bundled scripts/; NAME is a script name, not a path
 `,
 
@@ -2692,24 +2699,22 @@ options:
     const FS = {
       '/home/demo': ['mcta/'],
       '/home/demo/mcta': ['LICENSE', 'README.md', 'index.html', 'mcta/', 'pyproject.toml'],
-      '/home/demo/mcta/mcta': ['__init__.py', '__main__.py', '_flags.py', 'bandplot/', 'mc/', 'seek/', 'server/', 'sh/', 'skl/', 'sqs/'],
-      '/home/demo/mcta/mcta/server': ['3Dmol.LICENSE.txt', '3dmol-min.js', '_cli.py', '_handlers.py', '_remote.py', '_structure.py', '_terminal.py', 'xterm.css', 'xterm.js'],
+      '/home/demo/mcta/mcta': ['__init__.py', '__main__.py', '_flags.py', 'bandplot/', 'mc/', 'seek/', 'server/', 'sh/'],
+      '/home/demo/mcta/mcta/server': ['3Dmol.LICENSE.txt', '3dmol-min.js', '_cli.py', '_handlers.py', '_page.py', '_remote.py', '_structure.py', '_terminal.py', '_unixsock.py', '_util.py', 'app.css', 'app.js', 'page.html', 'viewer.js', 'xterm.LICENSE.txt', 'xterm.css', 'xterm.js'],
       '/home/demo/mcta/mcta/bandplot': ['dos.py', 'mass.py', 'ph.py', 'ph3.py', 'ph3doc.py', 'phdoc.py', 'phdos.py', 'phono3py_docs.json', 'phonopy_docs.json', 'plots.py', 'pplots.py', 'projected.py', 'readdata.py', 'vaspread.py', 'wrapper.py'],
       '/home/demo/mcta/mcta/mc': ['engine.py', 'geometry/', 'parallel.py', 'plots.py', 'wrapper.py', 'xy_engine.py'],
-      '/home/demo/mcta/mcta/mc/geometry': ['registry.py', 'bilayer_aa.py', 'bilayer_ab.py', 'bilayer_ab_u_3.py', 'from_structure.py', 'simple_cubic.py', 'square.py', 'triangular.py', 'xy_geometry.py'],
-      '/home/demo/mcta/mcta/seek': ['agent.py', 'cli.py', 'config.py', 'curate.py', 'llm.py', 'ml.py', 'sqs.py', 'state.py', 'tools.py'],
-      '/home/demo/mcta/mcta/sh': ['cli.py', 'scripts/'],
-      '/home/demo/mcta/mcta/sh/scripts': ['ck.sh', 'cp.sh', 'en.sh', 'ex.sh', 'gr.sh', 'ig.sh', 'il.sh', 'kb.sh', 'kg.sh', 'make_supercell.py', 'md.sh', 'mv.sh', 'po.sh', 'pr.sh', 're.sh', 'sh.sh', 'su.sh', 'sy.sh', 'symmetry_info.py', 'x.sh', 'xy.sh', 'y.sh', 'z2.sh', 'z2_convert.py'],
-      '/home/demo/mcta/mcta/skl': ['__init__.py', 'cli.py'],
-      '/home/demo/mcta/mcta/sqs': ['__init__.py', 'cli.py']
+      '/home/demo/mcta/mcta/mc/geometry': ['bilayer_aa.py', 'bilayer_ab.py', 'bilayer_ab_u_3.py', 'from_structure.py', 'registry.py', 'simple_cubic.py', 'square.py', 'triangular.py', 'xy_geometry.py'],
+      '/home/demo/mcta/mcta/seek': ['agent.py', 'cli.py', 'config.py', 'curate.py', 'llm.py', 'ml.py', 'skl.py', 'sqs.py', 'state.py', 'tools.py'],
+      '/home/demo/mcta/mcta/sh': ['cli.py', 'scripts/', 'structure.py'],
+      '/home/demo/mcta/mcta/sh/scripts': ['cd.sh', 'ck.sh', 'cp.sh', 'en.sh', 'ex.sh', 'gr.sh', 'ig.sh', 'il.sh', 'kb.sh', 'kg.sh', 'make_supercell.py', 'md.sh', 'mv.sh', 'po.sh', 'pr.sh', 're.sh', 'sh.sh', 'su.sh', 'sy.sh', 'symmetry_info.py', 'x.sh', 'xy.sh', 'y.sh', 'z2.sh', 'z2_convert.py']
     };
 
     const FILE_TEXT = {
       '/home/demo/mcta/README.md': ['# mcta', '', 'McTa (Meta Crystal Toolkit & Analysis).', '', 'pip install mcta', 'mt -h'],
       '/home/demo/mcta/pyproject.toml': ['[build-system]', 'requires = ["setuptools>=77", "wheel"]', '', '[project]', 'name = "mcta"', 'requires-python = ">=3.9"', 'dynamic = ["version"]'],
-      '/home/demo/mcta/mcta/__init__.py': ['"""McTa —— Meta Crystal Toolkit & Analysis"""', '', '__version__ = "0.1.5"', '', '', 'def version_string() -> str:', '    """统一的 -V 输出格式。"""'],
+      '/home/demo/mcta/mcta/__init__.py': ['"""McTa —— Meta Crystal Toolkit & Analysis"""', '', '__version__ = "0.1.6"', '', '', 'def version_string() -> str:', '    """统一的 -V 输出格式。"""'],
       '/home/demo/mcta/mcta/server/_cli.py': ['"""mt.server：CLI、进程管理与服务入口"""', '', 'from mcta import version_string', 'from ._handlers import _Server, _make_handler', 'from ._structure import ( ... )', 'from ._terminal import ( ... )'],
-      '/home/demo/mcta/mcta/server/_handlers.py': ['"""HTTP 路由、文件服务与内嵌页面（PAGE）"""', '', 'PAGE = """<!doctype html>..."""', '', 'class _Server(BaseHTTPRequestHandler):', '    def do_GET(self): ...'],
+      '/home/demo/mcta/mcta/server/_handlers.py': ['"""HTTP 路由、文件服务、结构编辑与终端 API"""', '', 'from ._page import PAGE', '', 'class _Server(BaseHTTPRequestHandler):', '    def do_GET(self): ...'],
       '/home/demo/mcta/mcta/server/_remote.py': ['"""mt.server 的 SSH/SFTP 后端（-R/--ssh）"""', '', 'def parse_ssh_spec(parts): ...', 'def connect(spec, password=None): ...', 'class RemoteFS:', '    def list_entries(self, path): ...', 'class _RemoteTerminal:', '    def _open_channel(self): ...'],
       '/home/demo/mcta/mcta/server/_structure.py': ['"""结构识别与解析：VASP / LAMMPS / 轨迹 / 电荷密度"""', '', 'def _is_structure(path): ...', 'def _read_atoms(path): ...', 'def _read_frames(path): ...'],
       '/home/demo/mcta/mcta/server/_terminal.py': ['"""PTY 会话：token、环境变量与命令执行"""', '', '_CONF = {}', 'class _Terminal: ...', 'def _terminal_for(session_id): ...']

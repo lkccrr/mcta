@@ -276,10 +276,13 @@ def _vasp_coord_info(path):
         return max((len(p.split(".", 1)[1]) for p in parts if "." in p), default=0)
 
     # 分别读取：scale / 3 行晶格 / 坐标
+    # 注意：坐标精度只在前 n_atoms 行坐标里采样，不能把坐标块后面的 MD 速度块
+    # （形如 0.00000000E+00）算进坐标精度，否则输出坐标的小数位会被速度数据带偏。
     scale_prec = _prec(lines[1])
     lattice_prec = max((_prec(lines[k]) for k in (2, 3, 4) if k < len(lines)), default=0)
     coord_prec = 0
-    for cl in lines[mode_idx + 1:mode_idx + 60]:
+    n_atoms = sum(counts)
+    for cl in lines[mode_idx + 1:mode_idx + 1 + n_atoms]:
         parts = cl.split()
         if len(parts) >= 3 and all("." in p for p in parts[:3]):
             coord_prec = max(coord_prec, _prec(" ".join(parts[:3])))
@@ -288,11 +291,163 @@ def _vasp_coord_info(path):
         "scale": scale, "lattice": lattice, "counts": counts, "elements": elements,
         "direct": direct, "vasp5": vasp5, "selective": selective,
         "mode_idx": mode_idx, "mode_line": lines[mode_idx],
-        "n_atoms": sum(counts),
+        "n_atoms": n_atoms,
         "scale_precision": scale_prec,
         "lattice_precision": lattice_prec,
         "coord_precision": coord_prec,
     }
+
+
+# ========== VASP 速度块（MD velocities）==========
+def _is_vasp_velocity_line(line):
+    """一行是否为 VASP 速度行：恰好三个浮点数（无 T/F 标记）。"""
+    parts = str(line).split()
+    if len(parts) != 3:
+        return False
+    try:
+        [float(p) for p in parts]
+    except ValueError:
+        return False
+    return True
+
+
+def _read_vasp_velocity_block(path):
+    """读取 VASP 坐标块之后的速度块原文（原样保留科学计数法格式）。
+
+    VASP 的 CONTCAR 在 MD 计算后会在原子坐标块之后追加一段原子速度：
+    每行三个浮点数（常见为 0.00000000E+00），前面通常空一行。ASE 3.29+
+    会把这段速度读入 Atoms，并在写回时插入一行 'Cartesian' 再重写数值格式。
+    这里从源文件取出这段原文，写回时原样附加，避免出现多余的模式行。
+
+    返回原文字符串（以换行结尾）；源文件不是 VASP / 没有速度块时返回 None。
+    """
+    try:
+        lines = Path(str(path)).read_text(errors="replace").splitlines()
+    except (OSError, ValueError):
+        return None
+    info = _vasp_coord_info(path)
+    if not info:
+        return None
+    mode_idx = info["mode_idx"]
+    n_atoms = info["n_atoms"]
+    coord_end = mode_idx + 1 + n_atoms
+    if coord_end >= len(lines):
+        return None
+    tail = lines[coord_end:]
+
+    # 找到坐标块之后第一段连续的 n_atoms 行「三个浮点数」，即速度块。
+    block_start = None
+    for i in range(len(tail) - n_atoms + 1):
+        if all(_is_vasp_velocity_line(tail[j]) for j in range(i, i + n_atoms)):
+            block_start = i
+            break
+    if block_start is None:
+        return None
+    # 坐标与速度之间的空行（含其空白字符）属于源格式，一并原样保留。
+    separator = tail[block_start - 1] if block_start > 0 else None
+    prefix = separator + "\n" if separator is not None and not separator.strip() else ""
+    return prefix + "\n".join(tail[block_start:block_start + n_atoms]) + "\n"
+
+
+def _strip_velocities_for_write(atoms):
+    """返回写出用的 Atoms（移除 momenta），避免 ASE 自行插入 Cartesian 速度块。"""
+    if atoms is not None and atoms.has("momenta"):
+        atoms = atoms.copy()
+        del atoms.arrays["momenta"]
+    return atoms
+
+
+def _append_vasp_velocity_block(path, block):
+    """把源文件速度块原文追加到写出的 VASP 文件末尾。"""
+    if not block:
+        return
+    with open(path, "a", encoding="utf-8", newline="\n") as handle:
+        handle.write(block if block.endswith("\n") else block + "\n")
+
+
+# ========== 固定原子：ASE 约束 ↔ {x,y,z} 标记 ==========
+def _ase_fixed_flags(atoms):
+    """从 ASE 约束读取固定标记 [{x,y,z} 或 None, ...]；无固定原子时返回 None。
+
+    供“非 VASP/XSD 源文件”（如 .traj / .xyz）作为固定信息的来源，
+    让支持约束的格式（VASP / XSD / XTD / traj / extxyz 等）之间默认互相保留。
+    """
+    from ase.constraints import FixAtoms, FixScaled, FixCartesian
+    if atoms is None:
+        return None
+    n = len(atoms)
+    flags = [None] * n
+    found = False
+    for constr in (atoms.constraints or []):
+        if isinstance(constr, FixAtoms):
+            for i in constr.index:
+                if 0 <= i < n:
+                    f = flags[i] or {"x": False, "y": False, "z": False}
+                    f["x"] = f["y"] = f["z"] = True
+                    flags[i] = f
+                    found = True
+        elif isinstance(constr, (FixScaled, FixCartesian)):
+            i = constr.index
+            if 0 <= i < n:
+                f = flags[i] or {"x": False, "y": False, "z": False}
+                for axis, val in zip(("x", "y", "z"), constr.a):
+                    if val:
+                        f[axis] = True
+                flags[i] = f
+                found = True
+    return flags if found else None
+
+
+def _clear_ase_constraints(atoms):
+    """返回移除全部 ASE 约束的 Atoms 拷贝（用于 selective=false）。"""
+    if atoms is None:
+        return atoms
+    atoms = atoms.copy()
+    atoms.set_constraint([])
+    return atoms
+
+
+def _apply_fixed_flags_to_atoms(atoms, flags):
+    """返回按 flags 设置 ASE 约束的 Atoms 拷贝，供 ASE 原生格式写出时保留固定信息。"""
+    from ase.constraints import FixAtoms, FixCartesian
+    if atoms is None:
+        return atoms
+    atoms = atoms.copy()
+    atoms.set_constraint([])
+    full, partial = [], []
+    for i, f in enumerate(flags or []):
+        if i >= len(atoms) or not f:
+            continue
+        axes = [bool(f.get(axis)) for axis in ("x", "y", "z")]
+        if not any(axes):
+            continue
+        if all(axes):
+            full.append(i)
+        else:
+            partial.append(FixCartesian(i, mask=axes))
+    constraints = []
+    if full:
+        constraints.append(FixAtoms(full))
+    constraints.extend(partial)
+    if constraints:
+        atoms.set_constraint(constraints)
+    return atoms
+
+
+def _write_xsd_or_finalize(out, flags, drop_fixed, finalize_only=False):
+    """XSD/XTD 输出：写回固定约束（除非 drop_fixed），并保证 MS 头/显示样式。"""
+    import xml.etree.ElementTree as ET
+    if not finalize_only and not drop_fixed and flags and any(
+            f and any(f.values()) for f in flags):
+        try:
+            if _write_xsd_restrictions(out, flags):
+                return
+        except Exception:
+            pass
+    try:
+        _finalize_ms_xsd(ET.parse(out), out)
+    except Exception:
+        pass
 
 
 # ========== _restore_vasp_coord_format ==========
@@ -810,7 +965,8 @@ def _read_atoms(path):
 def convert_structure(src_path, out_path, fixed_flags=None, *,
                       direct=None, vasp5=None, cartesian=None, selective=None,
                       precision=None, scale_precision=None,
-                      lattice_precision=None, coord_precision=None):
+                      lattice_precision=None, coord_precision=None,
+                      atoms=None):
     """通用结构转换函数。
 
     精度参数：
@@ -819,24 +975,45 @@ def convert_structure(src_path, out_path, fixed_flags=None, *,
       - lattice_precision  晶格小数位数（5~18）
       - coord_precision    坐标小数位数（5~18）
       优先级：precision > 各自单独参数 > 源文件原样 > 16
+
+    atoms 可选：已读入并就地编辑过的 ASE Atoms。给出时直接用它写出，不再
+    从 src_path 重新读盘；src_path 仍用于推断格式与源精度/Selective 约定。
     """
     src = str(src_path); out = str(out_path)
 
-    atoms = _read_atoms(src)
+    if atoms is None:
+        atoms = _read_atoms(src)
     if atoms is None:
         return False, f"ASE 无法识别 {src!r} 的格式（_read_atoms 两遍尝试链均失败）", 0, 0
 
+    src_is_vasp = _resolve_format(src) == "vasp"
     if fixed_flags is None:
         src_ext = os.path.splitext(src)[1].lower()
         if src_ext in (".xsd", ".xtd"):
             src_flags = _ms_fixed_flags(src, len(atoms))
-        elif (_resolve_format(src) == "vasp"):
+        elif src_is_vasp:
             src_flags = _vasp_flags(src, len(atoms))
         else:
-            src_flags = None
+            # .traj/.xyz 等支持 ASE 约束的格式：从 Atoms 约束读取固定信息，
+            # 使「能存固定原子的格式 → 另一个能存固定原子的格式」默认保留。
+            src_flags = _ase_fixed_flags(atoms)
     else:
         src_flags = list(fixed_flags)
     fixed_count = sum(1 for f in (src_flags or []) if f and any(f.values()))
+    drop_fixed = selective is False  # selective=false 去掉固定，对所有输出格式生效
+
+    # 源为 VASP 且坐标块后有 MD 速度块时，原样保留这段数据：ASE 会把速度
+    # 读进 Atoms 并在写回时插入额外 'Cartesian' 行、重排数值格式，这里
+    # 从源文件取出原文，写出后原样附加（仅 VASP→VASP 场景）。
+    vel_block = _read_vasp_velocity_block(src) if src_is_vasp else None
+    if vel_block is not None and atoms is not None:
+        # 另存为时如有原子增删，速度行与原原子一一对应关系已被破坏 → 不写速度块。
+        try:
+            src_natoms = (_vasp_coord_info(src) or {}).get("n_atoms")
+        except Exception:
+            src_natoms = None
+        if src_natoms is not None and len(atoms) != src_natoms:
+            vel_block = None
 
     fmt = _resolve_format(out)
     out_upper = os.path.basename(out).upper()
@@ -895,11 +1072,14 @@ def convert_structure(src_path, out_path, fixed_flags=None, *,
             if _cp is None:
                 _cp = _clamp(_src_info.get("coord_precision"), 5, 18) or 16
 
+            # 源为 VASP 时先移除 momenta：有速度块则由源原文附加回去；
+            # 无速度块（如原子增删后）则彻底不写，避免 ASE 自行插入 'Cartesian' 块。
+            atoms_write = _strip_velocities_for_write(atoms) if src_is_vasp else atoms
             if keep_order:
                 sc = _symbol_count_in_order(symbols)
-                write(out, atoms, format="vasp", symbol_count=sc, **vasp_kw)
+                write(out, atoms_write, format="vasp", symbol_count=sc, **vasp_kw)
             else:
-                atoms_out, sc, new_indices = _vasp_atoms_by_number(atoms)
+                atoms_out, sc, new_indices = _vasp_atoms_by_number(atoms_write)
                 write(out, atoms_out, format="vasp", symbol_count=sc, **vasp_kw)
 
             flags_to_write = None if src_flags is None else (
@@ -936,16 +1116,21 @@ def convert_structure(src_path, out_path, fixed_flags=None, *,
                 Path(out).write_text(
                     _restore_vasp_coord_format(_cur_text, _rest_info, _cur_syms,
                                                _cur_sel, want_selective=want_sel))
+            # 速度块原样附加在文件末尾（坐标块之后），不插入任何模式行。
+            if vel_block:
+                _append_vasp_velocity_block(out, vel_block)
         else:
-            _write_any(out, atoms)
-            if fmt == "xsd" and fixed_count:
-                _write_xsd_restrictions(out, src_flags)
-            elif fmt in ("xsd", "xtd"):
-                # 无约束时同样需要 MS 头与显示样式，和 main() 保持一致。
-                try:
-                    tree = ET.parse(out); _finalize_ms_xsd(tree, out)
-                except Exception:
-                    pass
+            # 固定原子默认随格式传递：ASE 原生格式（traj/extxyz 等）靠约束，
+            # XSD/XTD 靠 CompleteRestriction；selective=false 则全部清掉。
+            if drop_fixed:
+                out_atoms = _clear_ase_constraints(atoms)
+            elif fixed_count:
+                out_atoms = _apply_fixed_flags_to_atoms(atoms, src_flags)
+            else:
+                out_atoms = atoms
+            _write_any(out, out_atoms)
+            if fmt in ("xsd", "xtd"):
+                _write_xsd_or_finalize(out, src_flags, drop_fixed)
     except Exception as exc:
         return False, f"ASE 无法写出 {out!r}：{exc}", len(atoms), fixed_count
 

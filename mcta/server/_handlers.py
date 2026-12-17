@@ -43,6 +43,10 @@ from ._structure import (
     _insert_atom, _restore_vasp_coord_format, _vasp_coord_info,
 )
 from mcta.sh.structure import _vasp_coord_info, _restore_vasp_coord_format, _vasp_flags as _vasp_selective_flags, _ms_fixed_flags, _write_xsd_restrictions
+from mcta.sh.structure import (
+    _read_vasp_velocity_block, _strip_velocities_for_write,
+    _append_vasp_velocity_block,
+)
 from ._remote import RemoteError, RemoteNotFound, remote_log
 
 
@@ -96,6 +100,120 @@ def _is_permission_error(exc):
         return True
     message = str(exc).lower()
     return "permission denied" in message or "operation not permitted" in message
+
+
+def _apply_structure_edits(atoms, moves, deletions, additions, elements, cell,
+                           scaled=False):
+    """把前端记录的结构编辑施加到单个 ASE Atoms（原地修改）。
+
+    elements/moves/deletions 的 index 来自源文件原子序号；新增原子按元素块末尾插入。
+    返回降序去重的删除序号，调用方据此同步裁剪固定原子标记（见 _align_fixed_flags）。
+    """
+    from ase import Atom
+
+    dels = sorted({int(i) for i in deletions
+                   if isinstance(i, (int, float)) and int(i) >= 0}, reverse=True)
+    if cell is not None:
+        try:
+            matrix = [[float(v) for v in row[:3]] for row in cell[:3]]
+            if len(matrix) != 3 or any(len(row) != 3 for row in matrix):
+                raise ValueError("晶格矩阵必须是 3×3")
+            atoms.set_cell(matrix, scale_atoms=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("cell 参数无效：%s" % exc)
+
+    # 元素替换先按原始序号执行，后续删除/插入导致的位移不影响目标原子。
+    for item in elements:
+        if not isinstance(item, dict):
+            continue
+        try:
+            i = int(item.get("index", -1))
+        except (TypeError, ValueError):
+            continue
+        symbol = str(item.get("elem") or item.get("symbol") or "").strip()
+        if not (0 <= i < len(atoms)) or not symbol:
+            continue
+        try:
+            symbols = atoms.get_chemical_symbols()
+            symbols[i] = symbol
+            atoms.set_chemical_symbols(symbols)
+        except Exception as exc:
+            print("[structure] 修改元素 %s 失败：%s" % (symbol, exc),
+                  file=sys.stderr, flush=True)
+
+    for mv in moves:
+        if not isinstance(mv, dict):
+            continue
+        try:
+            i = int(mv.get("index", -1))
+        except (TypeError, ValueError):
+            continue
+        if not (0 <= i < len(atoms)):
+            continue
+        try:
+            pos = [float(mv.get("x", 0)), float(mv.get("y", 0)), float(mv.get("z", 0))]
+        except (TypeError, ValueError):
+            continue
+        # 前端 MC.atomEdits 保存的是笛卡尔坐标(Å)；显式 coord=frac（或旧版
+        # scaled=true）才按晶格换算。分数→笛卡尔须用 cartesian_positions()。
+        frac_move = (str(mv.get("coord", "cart")).lower() == "frac") or scaled
+        if frac_move and atoms.cell.any():
+            atoms.positions[i] = atoms.cell.cartesian_positions(pos)
+        else:
+            atoms.positions[i] = pos
+
+    for i in dels:
+        if i < len(atoms):
+            del atoms[i]
+
+    for item in additions:
+        if not isinstance(item, dict):
+            continue
+        symbol = str(item.get("elem") or "").strip()
+        if not symbol:
+            continue
+        try:
+            values = [float(item.get("fx", 0)), float(item.get("fy", 0)),
+                      float(item.get("fz", 0))]
+        except (TypeError, ValueError):
+            continue
+        coord = str(item.get("coord", "frac")).lower()
+        try:
+            if coord == "cart":
+                pos = values
+            elif atoms.cell.any():
+                pos = atoms.cell.cartesian_positions(values)
+            else:
+                pos = values
+            last = -1
+            for i, atom in enumerate(atoms):
+                if str(getattr(atom, "symbol", "")).strip() == symbol:
+                    last = i
+            _insert_atom(atoms, last + 1 if last >= 0 else len(atoms),
+                         Atom(symbol, position=pos))
+        except Exception as exc:
+            print("[structure] 新增原子 %s 失败：%s" % (symbol, exc),
+                  file=sys.stderr, flush=True)
+            continue
+    return dels
+
+
+def _align_fixed_flags(fixed, deletions):
+    """把前端按“显示顺序”（含被删除原子的空位）给出的固定标记裁剪为最终原子顺序。
+
+    前端 MC.atomFixed 以 sourceFrames 的下标为键；删除原子只做隐藏、不从
+    sourceFrames 移除，因此 fixed 数组在被删位置留下 null 空位。后端写回时
+    若直接按 offset 贴 T/F，空位之后的所有标记都会错位。这里按同一批删除
+    序号裁掉对应项，使 fixed[k] 与写出的第 k 个原子一一对应。
+    """
+    if not isinstance(fixed, list):
+        return fixed
+    out = list(fixed)
+    for i in sorted({int(x) for x in (deletions or [])
+                     if isinstance(x, (int, float)) and int(x) >= 0}, reverse=True):
+        if 0 <= i < len(out):
+            del out[i]
+    return out
 
 
 # 网页窗口会话：前端每 2 秒带 sid 轮询一次目录，据此统计当前网页连接数。
@@ -1409,7 +1527,6 @@ def _make_handler():
                     return
                 dels = sorted({int(i) for i in deletions
                                if isinstance(i, (int, float)) and int(i) >= 0}, reverse=True)
-                from ase import Atom
                 from ase.io import write as ase_write
                 frames = _read_frames(target, MAX_STRUCT_FRAMES + 1)
                 if not frames:
@@ -1417,6 +1534,11 @@ def _make_handler():
                 many = len(frames) > 1
                 # 保存原 POSCAR 的坐标表示，写回后据此还原（轨迹多帧不支持编辑）。
                 vasp_info = _vasp_coord_info(str(target)) if not many else None
+                # VASP→VASP 写回时原样保留源文件的 MD 速度块：ASE 会把速度读进
+                # Atoms 并在写回时插入额外 'Cartesian' 行、重排数值格式。这里
+                # 先读原文、写盘前移除 momenta，最后仅在原子数未变时附加回去
+                # （有原子增删时不写速度块，与 z2 / 另存为一致）。
+                vel_block = _read_vasp_velocity_block(str(target)) if vasp_info else None
                 if many:
                     # 多帧轨迹：原子序号按帧对应，删除对所有帧生效；移动不支持。
                     for atoms in frames:
@@ -1429,88 +1551,13 @@ def _make_handler():
                     ase_write(str(target), frames, format=_out_fmt) if _out_fmt else ase_write(str(target), frames)
                 else:
                     atoms = frames[0]
-                    if cell is not None:
-                        try:
-                            matrix = [[float(v) for v in row[:3]] for row in cell[:3]]
-                            if len(matrix) != 3 or any(len(row) != 3 for row in matrix):
-                                raise ValueError("晶格矩阵必须是 3×3")
-                            atoms.set_cell(matrix, scale_atoms=False)
-                        except (TypeError, ValueError) as exc:
-                            raise ValueError("cell 参数无效：%s" % exc)
-                    # 元素替换先按前端原始序号执行，后续删除/插入导致的位移不影响目标原子。
-                    for item in elements:
-                        if not isinstance(item, dict):
-                            continue
-                        try:
-                            i = int(item.get("index", -1))
-                        except (TypeError, ValueError):
-                            continue
-                        symbol = str(item.get("elem") or item.get("symbol") or "").strip()
-                        if not (0 <= i < len(atoms)) or not symbol:
-                            continue
-                        try:
-                            symbols = atoms.get_chemical_symbols()
-                            symbols[i] = symbol
-                            atoms.set_chemical_symbols(symbols)
-                        except Exception as exc:
-                            print("[structure] 修改元素 %s 失败：%s" % (symbol, exc),
-                                  file=sys.stderr, flush=True)
-                    for mv in moves:
-                        if not isinstance(mv, dict):
-                            continue
-                        i = int(mv.get("index", -1))
-                        if not (0 <= i < len(atoms)):
-                            continue
-                        try:
-                            pos = [float(mv.get("x", 0)), float(mv.get("y", 0)), float(mv.get("z", 0))]
-                        except (TypeError, ValueError):
-                            continue
-                        # 前端 MC.atomEdits 保存的是笛卡尔坐标(Å)；若显式标记
-                        # coord=frac（或旧版 scaled=true）则按晶格换算成笛卡尔。
-                        frac_move = (str(mv.get("coord", "cart")).lower() == "frac") or scaled
-                        if frac_move and atoms.cell.any():
-                            # ASE 的 scaled_positions() 是笛卡尔→分数；分数→笛卡尔
-                            # 必须用 cartesian_positions()，否则原子会挤在原点附近。
-                            atoms.positions[i] = atoms.cell.cartesian_positions(pos)
-                        else:
-                            atoms.positions[i] = pos
-                    for i in dels:
-                        if i < len(atoms):
-                            del atoms[i]
-                    for item in additions:
-                        if not isinstance(item, dict):
-                            continue
-                        symbol = str(item.get("elem") or "").strip()
-                        if not symbol:
-                            continue
-                        try:
-                            values = [float(item.get("fx", 0)), float(item.get("fy", 0)),
-                                      float(item.get("fz", 0))]
-                        except (TypeError, ValueError):
-                            continue
-                        # 前端新增原子记录的是分数坐标（coord:"frac"）；兼容旧版无 coord 字段。
-                        coord = str(item.get("coord", "frac")).lower()
-                        try:
-                            if coord == "cart":
-                                pos = values
-                            elif atoms.cell.any():
-                                # values 是晶格分数坐标；分数→笛卡尔用 cartesian_positions。
-                                pos = atoms.cell.cartesian_positions(values)
-                            else:
-                                pos = values
-                            # 插到同元素块末尾，保持元素计数与坐标顺序一致。
-                            last = -1
-                            for i, atom in enumerate(atoms):
-                                if str(getattr(atom, "symbol", "")).strip() == symbol:
-                                    last = i
-                            _insert_atom(atoms, last + 1 if last >= 0 else len(atoms),
-                                         Atom(symbol, position=pos))
-                        except Exception as exc:
-                            print("[structure] 新增原子 %s 失败：%s" % (symbol, exc),
-                                  file=sys.stderr, flush=True)
-                            continue
+                    src_natoms = len(atoms)
+                    _apply_structure_edits(
+                        atoms, moves, deletions, additions, elements, cell, scaled)
                     if vasp_info is not None:
                         # VASP 源文件：按原坐标模式写出，后续 _restore_vasp_coord_format 还原
+                        # 先移除 momenta，避免 ASE 自行写出 'Cartesian' 速度块。
+                        atoms = _strip_velocities_for_write(atoms)
                         ase_write(str(target), atoms, format="vasp",
                                   direct=vasp_info["direct"], sort=False)
                     else:
@@ -1522,6 +1569,9 @@ def _make_handler():
                             ase_write(str(target), atoms, format=_fmt)
                         else:
                             ase_write(str(target), atoms)
+                # 固定原子标记按最终写出的原子顺序对齐：前端 fixed 仍含被删原子的空位，
+                # 不裁掉会让删除位置之后的所有 T/F 标记错位（表现为固定原子被打乱）。
+                final_fixed = _align_fixed_flags(fixed, dels)
                 # ASE 写 POSCAR 固定用 scale=1；还原原文件的坐标表示。
                 if vasp_info is not None:
                     _target_path = Path(str(target))
@@ -1530,13 +1580,15 @@ def _make_handler():
                         _restore_vasp_coord_format(
                             _text, vasp_info,
                             [str(a.symbol) for a in atoms],
-                            (fixed if isinstance(fixed, list) else None)), encoding="utf-8")
+                            (final_fixed if isinstance(final_fixed, list) else None)), encoding="utf-8")
+                    if vel_block and len(atoms) == src_natoms:
+                        _append_vasp_velocity_block(str(target), vel_block)
                 elif (str(target).lower().endswith((".xsd", ".xtd"))
-                      and isinstance(fixed, list) and any(fixed)):
+                      and isinstance(final_fixed, list) and any(final_fixed)):
                     # XSD/XTD：ASE 写出的文件没有固定原子约束，需把固定标记写回
                     # CompleteRestriction，否则 Materials Studio 打开看不到固定。
                     try:
-                        _write_xsd_restrictions(str(target), fixed)
+                        _write_xsd_restrictions(str(target), final_fixed)
                     except Exception as exc:
                         print("[structure] XSD 固定标记写回失败：%s" % exc,
                               file=sys.stderr, flush=True)
@@ -1576,8 +1628,11 @@ def _make_handler():
             固定原子约束通过 structure 统一处理：
               XSD/XTD 的 CompleteRestriction ↔ VASP 的 Selective dynamics。
 
-            请求：{path, out, fixed?: [...]}
-            fixed 是可选的 [{x,y,z}, null, ...] 数组；不传时从源文件自动读取。
+            请求：{path, out, fixed?: [...], moves?, deletions?, additions?, elements?, cell?}
+            - fixed 是可选的 [{x,y,z}, null, ...] 数组；不传时从源文件自动读取。
+            - 可选编辑字段与 /api/structure/edit 一致：另存为会把当前显示/编辑
+              状态（删/增原子、移动、改元素、晶胞）先施加到内存 Atoms，再写出，
+              而不是重新读未修改的源文件。
             """
             from pathlib import Path
             from mcta.sh.structure import convert_structure
@@ -1602,6 +1657,24 @@ def _make_handler():
             if fixed is not None and not isinstance(fixed, list):
                 self._error("fixed 参数无效", 400)
                 return
+            # 可选编辑字段：把当前显示状态写进另存文件。缺省为空，保持旧行为。
+            moves = body.get("moves") or []
+            deletions = body.get("deletions") or []
+            additions = body.get("additions") or []
+            elements = body.get("elements") or []
+            cell = body.get("cell")
+            scaled = bool(body.get("scaled"))
+            for name, value in (("moves", moves), ("deletions", deletions),
+                                ("additions", additions), ("elements", elements)):
+                if not isinstance(value, list):
+                    self._error("%s 参数无效" % name, 400)
+                    return
+            has_edits = bool(moves or deletions or additions or elements) or cell is not None
+
+            # fixed 以显示顺序给出，含被删原子的空位；施加删除后按最终顺序裁剪。
+            dels = sorted({int(i) for i in deletions
+                           if isinstance(i, (int, float)) and int(i) >= 0}, reverse=True)
+            final_fixed = _align_fixed_flags(fixed, dels)
 
             # 输出路径：相对路径默认保存到**源文件所在目录**，而不是 mt.server 启动目录。
             # 前端可以在文件名里带子目录（如 subdir/POSCAR），handler 会自动创建。
@@ -1621,14 +1694,29 @@ def _make_handler():
                 self._readonly_error()
                 return
 
-            # 调 structure 统一处理读取 + 写出 + 约束
+            # 调 structure 统一处理读取 + 写出 + 约束。
+            # 有编辑时先把编辑施加到读入的 Atoms，再交给 convert_structure 以内存
+            # Atoms 写出；无编辑时沿用原逻辑（从源文件读盘）。
             try:
+                edited_atoms = None
+                if has_edits:
+                    frames = _read_frames(src, MAX_STRUCT_FRAMES + 1)
+                    if not frames:
+                        raise ValueError("无法解析源文件")
+                    # 另存为兼容旧行为：只写首帧（convert_structure 原本也只读首帧）。
+                    edited_atoms = frames[0]
+                    _apply_structure_edits(
+                        edited_atoms, moves, deletions, additions, elements, cell, scaled)
                 ok, msg, natoms, nfixed = convert_structure(
                     str(src), str(target),
-                    fixed_flags=(fixed if isinstance(fixed, list) else None),
+                    fixed_flags=(final_fixed if isinstance(final_fixed, list) else None),
+                    atoms=edited_atoms,
                 )
             except ImportError:
                 self._error("缺少 ase，无法写出结构", 500)
+                return
+            except (ValueError, RemoteError) as exc:
+                self._handle_error(exc, 400)
                 return
             except Exception as exc:
                 self._error("写出结构失败：%s" % exc, 500)

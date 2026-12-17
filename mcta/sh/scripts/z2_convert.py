@@ -17,9 +17,11 @@
     VASP 输出统一使用 direct=True、vasp5=True；若输入也是 VASP 且元素已
     分组连续出现则保持原顺序，否则按原子序数从小到大分组。
 
-    固定原子：输入 XSD/XTD 的约束（RestrictedBy）或 VASP 的 Selective dynamics
-    会随原子顺序传递；输出 VASP 时写出 Selective dynamics + T/F，输出 XSD 时
-    写回 CompleteRestriction 与 Atom3d 的 RestrictedBy/RestrictedProperties。
+    固定原子：只要源/目标格式都能保存固定原子（VASP / XSD / XTD / traj /
+    extxyz 等），默认随原子顺序传递：VASP 写 Selective dynamics + T/F，
+    XSD/XTD 写 CompleteRestriction 与 Atom3d 的 RestrictedBy/
+    RestrictedProperties，ASE 原生格式保存为原子约束。
+    selective=false 去掉原有固定原子，对所有输出格式都生效。
 
 示例：
     mt.sh z2 POSCAR                  # POSCAR → POSCAR.cif
@@ -29,6 +31,7 @@
     mt.sh z2 POSCAR /tmp/si.extxyz   # → /tmp/si.extxyz
     mt.sh z2 si.cif POSCAR           # → POSCAR（VASP 格式）
     mt.sh z2 si.cif SPOSCAR          # → SPOSCAR（VASP 格式）
+    mt.sh z2 CONTCAR POSCAR selective=false  # 转换并取消原有固定原子
 """
 
 
@@ -47,6 +50,10 @@ from mcta.sh.structure import (
     _has_continuous_groups, _vasp_coord_info,
     _write_vasp_selective, _restore_vasp_coord_format,
     _write_xsd_restrictions, _finalize_ms_xsd,
+    _read_vasp_velocity_block, _strip_velocities_for_write,
+    _append_vasp_velocity_block,
+    _ase_fixed_flags, _clear_ase_constraints,
+    _apply_fixed_flags_to_atoms, _write_xsd_or_finalize,
 )
 
 
@@ -103,6 +110,11 @@ def main(argv=None):
             f"等；部分格式需要 pip install pymatgen。"
         )
 
+    # --- 源速度块（VASP MD velocities）---
+    # 只在 VASP→VASP 时保留：ASE 会把速度读进 atoms 并在写回时插入多余的
+    # 'Cartesian' 行，这里取出源原文，写出后原样附加。
+    vel_block = _read_vasp_velocity_block(src) if src_is_vasp else None
+
     # --- 固定原子标记 ---
     src_flags = None
     src_ext = os.path.splitext(src)[1].lower()
@@ -110,7 +122,11 @@ def main(argv=None):
         src_flags = _ms_fixed_flags(src, len(atoms))
     elif src_is_vasp:
         src_flags = _vasp_flags(src, len(atoms))
+    else:
+        # traj/extxyz 等 ASE 原生格式：从约束读取，便于在可保存约束的格式间传递。
+        src_flags = _ase_fixed_flags(atoms)
     fixed_count = sum(1 for f in (src_flags or []) if f and any(f.values()))
+    drop_fixed = vasp_kwargs.get("selective") is False
 
     # --- 输出判断 ---
     out_upper = os.path.basename(out).upper()
@@ -182,11 +198,14 @@ def main(argv=None):
             if _cp is None:
                 _cp = _clamp(_src_info.get("coord_precision"), 5, 18) or 16
 
+            # 源为 VASP 时先移除 momenta，避免 ASE 写出多余的 'Cartesian' 速度块；
+            # 有源速度块时最后再把其原文附加回去。
+            atoms_write = _strip_velocities_for_write(atoms) if src_is_vasp else atoms
             if keep_order:
                 sc = _symbol_count_in_order(symbols)
-                write(out, atoms, format="vasp", symbol_count=sc, **vasp_kw)
+                write(out, atoms_write, format="vasp", symbol_count=sc, **vasp_kw)
             else:
-                atoms_out, sc, new_indices = _vasp_atoms_by_number(atoms)
+                atoms_out, sc, new_indices = _vasp_atoms_by_number(atoms_write)
                 write(out, atoms_out, format="vasp", symbol_count=sc, **vasp_kw)
 
             # selective flags：显式 selective=True/False 优先；未指定时沿用源文件是否有固定原子。
@@ -222,34 +241,35 @@ def main(argv=None):
                 Path(out).write_text(
                     _restore_vasp_coord_format(_cur_text, _rest_info, _cur_syms,
                                                _cur_sel, want_selective=want_sel))
+            # 速度块原样附加在坐标块之后，不插入任何模式行。
+            if vel_block:
+                _append_vasp_velocity_block(out, vel_block)
         else:
-            # 非 VASP 输出：忽略所有 VASP kwarg（direct/precision 等无意义）
-            if vasp_kwargs:
-                print(f"  （输出格式非 VASP，忽略参数：{', '.join(sorted(vasp_kwargs.keys()))}）")
-            _write_any(out, atoms)
-            if fmt == "xsd":
-                if fixed_count:
-                    _write_xsd_restrictions(out, src_flags)
-                else:
-                    try:
-                        import xml.etree.ElementTree as _ET
-                        tree = _ET.parse(out)
-                        _finalize_ms_xsd(tree, out)
-                    except Exception:
-                        pass
-            elif fmt == "xtd":
-                try:
-                    import xml.etree.ElementTree as _ET
-                    tree = _ET.parse(out)
-                    _finalize_ms_xsd(tree, out)
-                except Exception:
-                    pass
+            # 非 VASP 输出：direct/precision 等 VASP 专属参数无意义；
+            # selective 对所有格式生效（去掉固定原子）。
+            ignored = sorted(k for k in vasp_kwargs if k != "selective")
+            if ignored:
+                print(f"  （输出格式非 VASP，忽略参数：{', '.join(ignored)}）")
+            if drop_fixed:
+                out_atoms = _clear_ase_constraints(atoms)
+            elif fixed_count:
+                out_atoms = _apply_fixed_flags_to_atoms(atoms, src_flags)
+            else:
+                out_atoms = atoms
+            _write_any(out, out_atoms)
+            if fmt in ("xsd", "xtd"):
+                _write_xsd_or_finalize(out, src_flags, drop_fixed)
     except Exception as exc:
         return _fail(
             f"ASE 无法写出 {out!r}（扩展名 {os.path.splitext(out)[1]!r} 不支持或依赖缺失）：{exc}"
         )
 
-    extra = f"，固定 {fixed_count} 个原子" if fixed_count else ""
+    if drop_fixed and fixed_count:
+        extra = f"，取消原固定 {fixed_count} 个原子"
+    elif fixed_count:
+        extra = f"，固定 {fixed_count} 个原子"
+    else:
+        extra = ""
     mode_note = "（原地修改）" if (out_arg is None and out == src) else ""
     prec_note = ""
     if is_vasp_out and vasp_kwargs:
