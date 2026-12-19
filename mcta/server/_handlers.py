@@ -46,6 +46,7 @@ from mcta.sh.structure import _vasp_coord_info, _restore_vasp_coord_format, _vas
 from mcta.sh.structure import (
     _read_vasp_velocity_block, _strip_velocities_for_write,
     _append_vasp_velocity_block,
+    _ase_fixed_flags, _apply_fixed_flags_to_atoms,
 )
 from ._remote import RemoteError, RemoteNotFound, remote_log
 
@@ -113,6 +114,10 @@ def _apply_structure_edits(atoms, moves, deletions, additions, elements, cell,
 
     dels = sorted({int(i) for i in deletions
                    if isinstance(i, (int, float)) and int(i) >= 0}, reverse=True)
+    # ASE 的 FixAtoms/FixCartesian 会拦截删除；固定信息由调用方按 final_fixed
+    # 重新贴回（VASP 走文本 Selective，traj/extxyz 走 ASE 约束），因此编辑前
+    # 先清空约束，避免 del atoms[i] 报 "Remove constraint using set_constraint()..."。
+    atoms.set_constraint([])
     if cell is not None:
         try:
             matrix = [[float(v) for v in row[:3]] for row in cell[:3]]
@@ -1441,11 +1446,16 @@ def _make_handler():
                 # 前端首屏也用 frames=1&limit=1 请求，因此不能在 frames 时跳过 fixed；
                 # 否则初次打开的 POSCAR/XSD 永远拿不到锁标记所需的数据。
                 if not density:
-                    # POSCAR 的 Selective dynamics / XSD-XTD 的约束随结构一起送到
-                    # 3D 端显示为锁图标。
+                    # 固定原子随结构一起送到 3D 端显示为锁图标：
+                    # - POSCAR 的 Selective dynamics / XSD-XTD 的约束；
+                    # - traj/extxyz 等 ASE 格式从 Atoms.constraints 读取。
+                    # 这样固定信息以结构文件为唯一来源，*_mcta.json 不再重复保存，
+                    # 避免增删原子后两份数据下标错位。
                     suffix = target.suffix.lower()
                     if suffix in (".xsd", ".xtd"):
                         fixed = _ms_fixed_flags(str(target), len(first))
+                    elif suffix in (".traj", ".xyz", ".extxyz"):
+                        fixed = _ase_fixed_flags(first)
                     else:
                         fixed = _vasp_selective_flags(str(target), len(first))
                     if fixed and any(f and any(f.values()) for f in fixed):
@@ -1527,6 +1537,10 @@ def _make_handler():
                     return
                 dels = sorted({int(i) for i in deletions
                                if isinstance(i, (int, float)) and int(i) >= 0}, reverse=True)
+                # 前端 fixed 仍含被删原子的空位，按最终写出的原子顺序对齐。
+                # traj/extxyz 等 ASE 格式靠约束保存固定信息，必须在写盘前应用；
+                # 计算提到分支之前，供单帧与多帧共用。
+                final_fixed = _align_fixed_flags(fixed, dels)
                 from ase.io import write as ase_write
                 frames = _read_frames(target, MAX_STRUCT_FRAMES + 1)
                 if not frames:
@@ -1541,10 +1555,17 @@ def _make_handler():
                 vel_block = _read_vasp_velocity_block(str(target)) if vasp_info else None
                 if many:
                     # 多帧轨迹：原子序号按帧对应，删除对所有帧生效；移动不支持。
-                    for atoms in frames:
+                    for fi, atoms in enumerate(frames):
+                        # 先清空约束，否则 FixAtoms/FixCartesian 会让 del 失败；
+                        # 固定信息随后由 final_fixed 统一写回。
+                        atoms = atoms.copy()
+                        atoms.set_constraint([])
                         for i in dels:
                             if i < len(atoms):
                                 del atoms[i]
+                        # ASE 原生格式（traj/extxyz 等）靠约束保存固定信息。
+                        if isinstance(final_fixed, list):
+                            frames[fi] = _apply_fixed_flags_to_atoms(atoms, final_fixed)
                     # 多帧轨迹：显式指定 format 覆盖 ASE glob 路由
                     from mcta.sh.structure import _ase_format_from_suffix
                     _out_fmt = _ase_format_from_suffix(str(target))
@@ -1565,13 +1586,14 @@ def _make_handler():
                         # 按扩展名显式指定 format，覆盖 ASE 自动路由。
                         from mcta.sh.structure import _ase_format_from_suffix
                         _fmt = _ase_format_from_suffix(str(target))
+                        # traj/extxyz 等 ASE 原生格式靠约束保存固定信息，写盘前应用。
+                        # XSD/XTD 由后面 _write_xsd_restrictions 统一写回，这里不重复。
+                        if isinstance(final_fixed, list) and _fmt in ("traj", "extxyz"):
+                            atoms = _apply_fixed_flags_to_atoms(atoms, final_fixed)
                         if _fmt is not None:
                             ase_write(str(target), atoms, format=_fmt)
                         else:
                             ase_write(str(target), atoms)
-                # 固定原子标记按最终写出的原子顺序对齐：前端 fixed 仍含被删原子的空位，
-                # 不裁掉会让删除位置之后的所有 T/F 标记错位（表现为固定原子被打乱）。
-                final_fixed = _align_fixed_flags(fixed, dels)
                 # ASE 写 POSCAR 固定用 scale=1；还原原文件的坐标表示。
                 if vasp_info is not None:
                     _target_path = Path(str(target))

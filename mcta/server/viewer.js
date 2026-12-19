@@ -1,11 +1,38 @@
-function hasWebGL() {
+var _mctaGLInfo = null;
+// 一次探测同时得到“是否支持 WebGL”和“是否为软件渲染”，并释放探测用的临时上下文。
+// Firefox 下创建 WebGL 上下文明显慢于 Chromium，且上下文数量有限；探测和释放都能
+// 避免“正在渲染…”停在等待上下文创建上，也不占用后续真正查看器的配额。
+function probeWebGL() {
+  if (_mctaGLInfo) return _mctaGLInfo;
+  var ok = false, software = false;
   try {
     const canvas = document.createElement("canvas");
-    return !!(window.WebGLRenderingContext &&
-      (canvas.getContext("webgl") || canvas.getContext("experimental-webgl")));
+    const gl = canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
+    ok = !!gl;
+    if (gl) {
+      try {
+        const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+        const r = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)
+                      : gl.getParameter(gl.RENDERER);
+        software = /swiftshader|llvmpipe|softpipe|software|basic render|microsoft basic/i
+          .test(String(r));
+      } catch (e) { /* 扩展被禁用时保持 false，不影响功能 */ }
+      try {
+        const lose = gl.getExtension("WEBGL_lose_context");
+        if (lose) lose.loseContext();
+      } catch (e) { /* 忽略 */ }
+    }
   } catch (err) {
-    return false;
+    ok = false;
   }
+  _mctaGLInfo = { ok: ok, software: software };
+  return _mctaGLInfo;
+}
+function hasWebGL() { return probeWebGL().ok; }
+
+// 页面空闲时预热探测，用户首次点开结构时结果已就绪，不再把 WebGL 初始化时间算进加载。
+if (typeof window !== "undefined") {
+  setTimeout(function () { probeWebGL(); }, 0);
 }
 
 function molLabel() {
@@ -6476,6 +6503,26 @@ function molArchivePath(structPath) {
   return dir + name + "_mcta.json";
 }
 
+// 结构文件本身能否保存固定原子（VASP / XSD / XTD）。
+// 统一供存档、回放与“另存为支持固定原子的格式”判断使用，避免各处列表不一致：
+// 能保存时固定信息以结构文件为准，*_mcta.json 不再写 fixed，防止增删原子后
+// 两份数据按下标回放出现错乱。POSCAR/CONTCAR/SPOSCAR 只在无扩展名时按文件名判断，
+// 像 POSCAR.cif 这种 stem 含 POSCAR 但实际是 CIF 的文件不能记录固定。
+// 能保存固定原子信息的结构格式：VASP（Selective dynamics）、xsd/xtd
+// （CompleteRestriction）、traj/extxyz/xyz（ASE 约束）。这些格式固定信息
+// 只由结构文件维护，*_mcta.json 不再写 fixed，避免增删原子后下标错位。
+function molStructCanRecordFixed() {
+  const name = String((MC && MC.baseName) || "");
+  if (!name) return false;
+  const upper = name.toUpperCase();
+  const dot = name.lastIndexOf(".");
+  const ext = dot >= 0 ? name.substring(dot).toLowerCase() : "";
+  if (ext) return [".xsd", ".xtd", ".vasp", ".poscar", ".traj", ".extxyz", ".xyz"].indexOf(ext) >= 0;
+  return ["POSCAR", "CONTCAR", "SPOSCAR"].some(function (k) {
+    return upper.indexOf(k) >= 0;
+  });
+}
+
 // 从当前 viewer 采集视图状态。getView() 为 [平移x,y,z, 缩放z, 四元数x,y,z,w]。
 function molCaptureArchive() {
   const viewer = MC.viewer;
@@ -6565,7 +6612,9 @@ function molCaptureArchive() {
         return { model: a.model || 0, index: a.index, elem: a.elem,
                  fx: a.fx, fy: a.fy, fz: a.fz, coord: "frac" };
       }),
-      fixed: Object.keys(MC.atomFixed || {}).map(function (k) {
+      // 结构文件能记录固定原子时不写 fixed：固定信息只在结构文件里维护，
+      // 避免增删原子后 JSON 里的旧下标覆盖结构文件导致锁标记错乱。
+      fixed: molStructCanRecordFixed() ? [] : Object.keys(MC.atomFixed || {}).map(function (k) {
         const parts = k.split(":"), f = MC.atomFixed[k];
         return { model: Number(parts[0]), index: Number(parts[1]),
                  x: !!f.x, y: !!f.y, z: !!f.z };
@@ -6599,6 +6648,8 @@ function molAutoSaveArchive(immediate) {
     stateObj.atomChanges = committed
       ? JSON.parse(JSON.stringify(committed))
       : { moves: [], deletions: [], elements: [], additions: [], fixed: [], structureWritten: true };
+    // 旧存档可能残留 fixed；结构文件能记录固定原子时一并清掉，保持单一数据源。
+    if (molStructCanRecordFixed()) stateObj.atomChanges.fixed = [];
     api("/api/file", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
@@ -6618,12 +6669,14 @@ function molAutoSaveArchive(immediate) {
 // 通用"另存为"弹窗 — 既可以由用户点击按钮主动打开，也可以由关闭浮窗时的
 // "格式不支持固定原子"警告被动打开。
 // opts = { title, showNote, noteText, defaultFormat, defaultName, fixedFlags, sourcePath, forceFixableOnly }
-//   forceFixableOnly: true 时格式下拉只显示 VASP/xsd/xtd（用于关闭浮窗警告），
+//   forceFixableOnly: true 时格式下拉只显示能保存固定原子的格式（用于关闭浮窗警告），
 //     默认 false — 根据 fixedFlags 是否有固定原子自动决定。
 var MOL_SAVE_AS_FORMATS_FIXABLE = [
   { value: "vasp", label: "VASP" },
   { value: "xsd",  label: "xsd" },
-  { value: "xtd",  label: "xtd" }
+  { value: "xtd",  label: "xtd" },
+  { value: "traj", label: "traj" },
+  { value: "xyz",  label: "xyz" }
 ];
 var MOL_SAVE_AS_FORMATS_ALL = [
   { value: "vasp",   label: "VASP" },
@@ -6631,7 +6684,8 @@ var MOL_SAVE_AS_FORMATS_ALL = [
   { value: "xyz",    label: "xyz" },
   { value: "pdb",    label: "pdb" },
   { value: "xsd",    label: "xsd" },
-  { value: "xtd",    label: "xtd" }
+  { value: "xtd",    label: "xtd" },
+  { value: "traj",   label: "traj" }
 ];
 
 // 收集当前未写回结构文件的编辑（移动/删除/改元素/新增/晶胞）。
@@ -6676,7 +6730,7 @@ async function molOpenSaveAsDialog(opts) {
     note.style.display = "none";
   }
 
-  // 格式选项：有 fixed 或 forceFixableOnly → 只显示能存固定原子的三种；
+  // 格式选项：有 fixed 或 forceFixableOnly → 只显示能存固定原子的格式；
   // 否则显示所有常用格式。
   var hasAnyFixed = (opts.fixedFlags || []).some(function (f) { return f && (f.x || f.y || f.z); });
   var formats = (opts.forceFixableOnly || hasAnyFixed)
@@ -6755,19 +6809,9 @@ function molCollectFixedFlags() {
 // 关闭浮窗时检查：cif/xyz 等无法记录 fixed + 用户有固定原子 → 提示另存为。
 // 返回 true 表示用户可以继续（点取消或保存成功）；false 表示用户取消保存。
 async function molPromptSaveAsForFixed() {
-  var fixableExts = [".xsd", ".xtd", ".vasp", ".poscar", ".contcar"];
-  var vaspKeys = ["POSCAR", "CONTCAR", "SPOSCAR"];
   var sourceName = MC.baseName || "";
   if (!sourceName) return true;
-  var sourceUpper = sourceName.toUpperCase();
-  var dotIdx = sourceName.lastIndexOf(".");
-  var sourceExt = dotIdx >= 0 ? sourceName.substring(dotIdx).toLowerCase() : "";
-  var canRecordFixed;
-  if (sourceExt) {
-    canRecordFixed = fixableExts.indexOf(sourceExt) >= 0;
-  } else {
-    canRecordFixed = vaspKeys.some(function (k) { return sourceUpper.indexOf(k) >= 0; });
-  }
+  var canRecordFixed = molStructCanRecordFixed();
   var hasFixedAtoms = Object.keys(MC.atomFixed || {}).some(function (k) {
     var f = MC.atomFixed[k]; return f && (f.x || f.y || f.z);
   });
@@ -6845,7 +6889,9 @@ async function molSaveArchive(anchor) {
     if (mask) clearDirty(mask);
     setMolArchiveEnabled(false);
 
-    toast(tx("已存档") + " " + path, false, anchor);
+    // 存档成功后只提示结构文件名（如 POSCAR / POSCAR.xsd），按钮提示保持「存档」。
+    var structName = MC.baseName || path.slice(path.lastIndexOf("/") + 1);
+    toast(tx("已存档 ") + structName, false, anchor);
     return true;
   } catch (err) {
     // 只有写回结构文件本身失败且补权限无效时才弹“另存为”；
@@ -6856,6 +6902,8 @@ async function molSaveArchive(anchor) {
       var defaultFormat = "vasp";
       if (/\.xsd$/i.test(sourceName)) defaultFormat = "xsd";
       else if (/\.xtd$/i.test(sourceName)) defaultFormat = "xtd";
+      else if (/\.traj$/i.test(sourceName)) defaultFormat = "traj";
+      else if (/\.(xyz|extxyz)$/i.test(sourceName)) defaultFormat = "xyz";
       var savedAs = await molOpenSaveAsDialog({
         title: tx("只读文件无法添加写权限，是否另存为？"),
         showNote: true,
@@ -7071,16 +7119,10 @@ function molApplyArchive(arc) {
     });
   }
   // 固定标志：
-  // - 结构文件能记录 fixed (.xsd/.xtd/.vasp/裸 POSCAR/CONTCAR/SPOSCAR) → 用结构文件
+  // - 结构文件能记录 fixed (VASP/xsd/xtd/traj/extxyz) → 用结构文件，JSON 里也不再写 fixed
   // - 其他格式 (.cif/.xyz/.pdb 等) → 用 JSON 存档里的 fixed
-  // 注意：按文件名判断 VASP 只在**无扩展名**时生效；像 POSCAR.cif 这种 stem 含
-  // POSCAR 但实际是 CIF 的文件无法记录固定，必须回退到 JSON 存档。
-  var CAN_RECORD_FIXED = [".xsd", ".xtd", ".vasp", ".poscar"];
-  var VASP_KEYS = ["POSCAR", "CONTCAR", "SPOSCAR"];
-  var srcName = (MC.baseName || "").toUpperCase();
-  var srcExt = (MC.baseName.slice(MC.baseName.lastIndexOf(".")) || "").toLowerCase();
-  var canRecord = CAN_RECORD_FIXED.indexOf(srcExt) >= 0 ||
-                  (!srcExt && VASP_KEYS.some(function (k) { return srcName.indexOf(k) >= 0; }));
+  // 判断统一走 molStructCanRecordFixed，避免与存档/另存为弹窗的列表不一致。
+  var canRecord = molStructCanRecordFixed();
   if (!canRecord && Array.isArray(atomChanges.fixed)) {
     // cif/xyz/pdb 等 → 用 JSON 存档的 fixed
     atomChanges.fixed.forEach(function (o) {
@@ -7252,6 +7294,10 @@ function closeStructure() {
   cancelMolLoad();
   molCancelPendingAdd();
   clearDirty($("molView"));
+  if (typeof closeDetachedFloat === "function" && typeof floatTargetFrom === "function") {
+    var mh = $("molView") && $("molView").querySelector(".mol-head");
+    if (mh) closeDetachedFloat(floatTargetFrom(mh), true);
+  }
   setMolArchiveEnabled(false);
   stopMolPlay();
   molClearBondPickShapes();
@@ -7499,6 +7545,10 @@ async function molLoadFullTrajectory(path, loadSeq, controller, anchor) {
 }
 
 async function openStructure(path, anchor) {
+  if (typeof isDetachedBrowser === "function" && isDetachedBrowser()) {
+    openDetachedEntry("structure", path);
+    return;
+  }
   // 取消尚未完成的加载；切换文件/关闭窗口后，旧响应到达时由序号拦截。
   cancelMolLoad();
   const loadSeq = molLoadSeq;
@@ -7596,8 +7646,12 @@ async function openStructure(path, anchor) {
     // upscale:false：让画布后备像素 = CSS 尺寸 × 真实 devicePixelRatio，
     // 与屏幕物理像素 1:1 对应；3Dmol 默认的 upscale 会强制按 2 倍渲染，
     // 在 125%/150% 缩放屏上被非整数缩小，边缘会发虚。
+    // 软件渲染（Firefox 无硬件加速、SwiftShader/llvmpipe）下 MSAA 抗锯齿开销很大，
+    // 关掉能明显缩短着色器编译和首帧绘制；硬件加速仍保留抗锯齿画质。
+    const glInfo = probeWebGL();
     MC.viewer = $3Dmol.createViewer($("molCanvas"),
-      { backgroundAlpha: 0, antialias: true, upscale: false, orthographic: true });
+      { backgroundAlpha: 0, antialias: !glInfo.software,
+        upscale: false, orthographic: true });
     // 3Dmol 在 addStyle 里把 capDrawn 重置为 false；样式一变就会重新生成带 ROUND
     // 端帽的虚线几何。这里紧跟每次 addStyle 再关一次，避免某些键粗下端帽仍能显示。
     const baseAddStyle = MC.viewer.addStyle.bind(MC.viewer);
@@ -7775,75 +7829,6 @@ function b64decode(text) {
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) { bytes[i] = binary.charCodeAt(i); }
   return bytes;
-}
-
-function termCellSize() {
-  // 用 xterm 自己测得的单元格尺寸，避免硬编码字符宽高导致右侧/底端留下空隙。
-  if (state.term && state.term._core && state.term._core._renderService) {
-    const d = state.term._core._renderService.dimensions;
-    if (d && d.css && d.css.cell && d.css.cell.width > 0 && d.css.cell.height > 0) {
-      return {w: d.css.cell.width, h: d.css.cell.height};
-    }
-  }
-  const canvas = document.createElement("canvas");
-  const ctx = canvas.getContext("2d");
-  ctx.font = '13px ui-monospace, Consolas, "Courier New", monospace';
-  return {w: ctx.measureText("M").width || 8.2, h: 15.6};
-}
-
-function termPadding(box) {
-  const cs = window.getComputedStyle(box);
-  return {
-    x: (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0),
-    y: (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)
-  };
-}
-
-function termViewport() {
-  if (!state.term || !state.term.element) return null;
-  return state.term.element.querySelector(".xterm-viewport");
-}
-
-function termScrollbarWidth() {
-  const vp = termViewport();
-  if (vp && vp.offsetWidth > vp.clientWidth) return vp.offsetWidth - vp.clientWidth;
-  // 首次渲染还没有 viewport 时按 16px 滚动条兜底（与 app.css 一致）。
-  return 16;
-}
-
-function termSize() {
-  const box = $("termBox");
-  const pad = termPadding(box);
-  const cell = termCellSize();
-  // 视口占满内容区，滚动条在右边缘；列数按「去掉滚动条后的可用宽度」算，
-  // 否则字符会压到滚动条下面导致它无法拖动。
-  const sb = termScrollbarWidth();
-  const cols = Math.max(20, Math.floor((box.clientWidth - pad.x - sb) / cell.w));
-  const rows = Math.max(10, Math.floor((box.clientHeight - pad.y) / cell.h));
-  return {cols: cols, rows: rows, cell: cell, sb: sb};
-}
-
-// 视口贴右边缘，只把字符网格在可用区域内居中：左右留白相等，
-// 右边距是「字符到滚动条」而不是「字符到浮窗边缘」。
-function centerTermGrid(size) {
-  if (!state.term || !state.term.element) return;
-  const box = $("termBox");
-  const pad = termPadding(box);
-  const el = state.term.element;
-  el.style.marginLeft = "0";
-  el.style.marginTop = "0";
-  el.style.width = "100%";
-  el.style.height = "100%";
-  const screen = el.querySelector(".xterm-screen");
-  if (!screen) return;
-  const cell = size.cell || termCellSize();
-  const sb = size.sb != null ? size.sb : termScrollbarWidth();
-  const availW = Math.max(0, box.clientWidth - pad.x - sb);
-  const availH = Math.max(0, box.clientHeight - pad.y);
-  const mx = Math.max(0, (availW - size.cols * cell.w) / 2);
-  const my = Math.max(0, (availH - size.rows * cell.h) / 2);
-  screen.style.marginLeft = mx + "px";
-  screen.style.marginTop = my + "px";
 }
 
 function relFromBase(cwd, base) {

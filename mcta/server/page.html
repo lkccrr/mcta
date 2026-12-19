@@ -9,6 +9,17 @@
 <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body>
+<script>
+(function(){
+  try {
+    var k = new URLSearchParams(location.search).get("detach") || "";
+    if (["structure","file","terminal","browser"].indexOf(k) >= 0) {
+      document.body.className += " detach-" + k;
+      document.documentElement.style.overflow = "hidden";
+    }
+  } catch (e) { /* 忽略 */ }
+})();
+</script>
 <div class="app">
   <aside class="side card">
     <div class="brand">
@@ -486,6 +497,7 @@
   </div>
 </div>
 <div class="file-menu hidden" id="fileMenu"></div>
+<div class="win-top-menu hidden" id="winTopMenu" popover="manual"></div>
 <div class="confirm-mask hidden" id="confirmMask">
   <div class="confirm-box">
     <div class="confirm-head" id="confirmTitle">确认</div>

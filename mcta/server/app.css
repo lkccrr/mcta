@@ -305,6 +305,65 @@
   .file-menu{position:fixed;left:0;top:0;z-index:14;min-width:158px;padding:8px;border-radius:14px;background:var(--bg);box-shadow:8px 8px 18px var(--sd),-8px -8px 18px var(--sl);display:flex;flex-direction:column;gap:6px;}
   .file-menu button{display:block;width:100%;text-align:left;padding:11px 14px;border:0;border-radius:9px;background:transparent;font-size:13.5px;color:#2c3648;cursor:pointer;}
   .file-menu button:hover{box-shadow:inset 2px 2px 5px var(--sd),inset -2px -2px 5px var(--sl);}
+  .win-top-menu{position:fixed;inset:auto;margin:0;border:0;left:0;top:0;z-index:2147483647;min-width:150px;padding:8px;border-radius:14px;background:var(--bg);box-shadow:8px 8px 18px var(--sd),-8px -8px 18px var(--sl);display:flex;flex-direction:column;gap:6px;}
+  .win-top-menu button{display:block;width:100%;text-align:left;padding:11px 14px;border:0;border-radius:9px;background:transparent;font-size:13.5px;color:#2c3648;cursor:pointer;}
+  .win-top-menu button:hover{box-shadow:inset 2px 2px 5px var(--sd),inset -2px -2px 5px var(--sl);}
+  .mol-win.win-popover{outline:none;}
+  .mol-mask.detached-hidden,.mol-win.detached-hidden,.term-wrap.detached-hidden,#browser.detached-hidden{display:none!important;}
+  body.detach-structure aside,body.detach-file aside,body.detach-structure #browser,body.detach-file #browser{display:none!important;}
+  body.detach-terminal #browser{display:none!important;}
+  body.detach-browser aside{display:none!important;}
+  /* 100vw 会把纵向滚动条宽度算进去，脱离页因此左右各溢出一点；用 inset:0 精确贴合视口。 */
+  body[class*="detach-"] html,body[class*="detach-"]{width:100%;height:100%;}
+  html:has(body[class*="detach-"]){overflow:hidden!important;width:100%!important;height:100%!important;margin:0!important;padding:0!important;}
+  body[class*="detach-"]{width:100%!important;height:100%!important;overflow:hidden!important;background:var(--bg)!important;}
+  body.detach-terminal .term-wrap{position:fixed!important;inset:0!important;left:0!important;top:0!important;right:0!important;bottom:0!important;width:auto!important;height:auto!important;max-width:none!important;max-height:none!important;margin:0!important;border:0!important;border-radius:0!important;box-shadow:none!important;padding:0!important;z-index:1!important;}
+  body.detach-browser #browser{position:fixed!important;inset:0!important;left:0!important;top:0!important;right:0!important;bottom:0!important;width:auto!important;height:auto!important;max-width:none!important;max-height:none!important;margin:0!important;border:0!important;border-radius:0!important;box-shadow:none!important;padding:0!important;z-index:1!important;}
+  /* 脱离到独立窗口后不再需要窗口控制按钮，浮窗铺满整个独立页面 */
+  body.detach-terminal .term-tools,body.detach-browser .browser-tools,body.detach-terminal .resize-handle,body.detach-browser .browser-rh{display:none!important;}
+  /* 脱离到独立窗口后，结构/图片/文本/PDF 浮窗的拉伸手柄(.mol-rh)会左右各越界约 3px，需随终端/目录的 handle 一并隐藏，否则独立窗口左右边缘会露出细条 */
+  body[class*="detach-"] .mol-rh{display:none!important;}
+  body.detach-terminal,body.detach-browser,body.detach-structure,body.detach-file{overflow:hidden!important;}
+  body[class*="detach-"] .app{padding:0!important;margin:0!important;max-width:none!important;display:block!important;gap:0!important;}
+  body[class*="detach-"] .side{position:static!important;max-height:none!important;overflow:visible!important;padding:0!important;margin:0!important;box-shadow:none!important;background:transparent!important;}
+  body[class*="detach-"] main{padding:0!important;margin:0!important;display:block!important;}
+  body[class*="detach-"] footer{display:none!important;}
+  body.detach-terminal .term-wrap,body.detach-browser #browser{z-index:2147483000!important;}
+  /* 终端浮动状态存在 localStorage，会被同站新开的脱离页恢复并脱离 aside；
+     非终端脱离页一律隐藏终端，结构/文件/目录浮窗同理。 */
+  body.detach-browser .term-wrap,body.detach-structure .term-wrap,body.detach-file .term-wrap{display:none!important;}
+  body.detach-terminal .mol-mask,body.detach-browser .mol-mask{display:none!important;}
+  body.detach-terminal .term-wrap,body.detach-browser #browser{padding:0!important;border:0!important;box-shadow:none!important;outline:none!important;overflow:hidden!important;}
+  /* 内部面板也去掉圆角/内阴影，否则顶部会留一圈深色细线并露出底色 */
+  body.detach-terminal .term-box{height:100%!important;min-height:0!important;border-radius:0!important;padding:10px!important;box-shadow:none!important;background:#10151d!important;overflow:hidden!important;}
+  body.detach-browser #browser>.browser-body{height:100%!important;max-height:none!important;padding:0!important;margin:0!important;overflow:auto!important;}
+  body.detach-terminal .term-head,body.detach-browser #browser>.head{flex:none!important;margin:0!important;padding:8px 12px!important;box-shadow:none!important;border:0!important;}
+  body.detach-structure .mol-win .min-btn,body.detach-structure .mol-win .restore-btn,body.detach-structure .mol-win .max-btn,body.detach-structure .mol-win .close-icon,body.detach-file .mol-win .min-btn,body.detach-file .mol-win .restore-btn,body.detach-file .mol-win .max-btn,body.detach-file .mol-win .close-icon{display:none!important;}
+  body.detach-structure .mol-mask:not(.hidden),body.detach-file .mol-mask:not(.hidden){padding:0!important;pointer-events:auto!important;}
+  /* 所有脱离页（结构/目录/终端/图片/文本/PDF）统一：浮层与面板铺满视口，无内边距/圆角/阴影 */
+  body[class*="detach-"] .mol-mask:not(.hidden){position:fixed!important;inset:0!important;left:0!important;top:0!important;right:0!important;bottom:0!important;width:100%!important;height:100%!important;padding:0!important;margin:0!important;align-items:stretch!important;justify-content:stretch!important;opacity:1!important;visibility:visible!important;z-index:2147483000!important;}
+  body[class*="detach-"] .mol-win{position:relative!important;left:auto!important;top:auto!important;right:auto!important;bottom:auto!important;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;min-width:0!important;min-height:0!important;margin:0!important;padding:10px 12px 12px!important;border-radius:18px!important;box-shadow:0 18px 44px rgba(28,42,64,.26),0 2px 8px rgba(28,42,64,.14),8px 8px 18px var(--sd),-8px -8px 18px var(--sl)!important;background:var(--bg)!important;transform:none!important;display:flex!important;flex-direction:column!important;overflow:hidden!important;}
+  /* 浮窗内部窗口件（标题栏/工具条/画布/终端/目录）贴边：去掉圆角/阴影，避免黑线与左右溢出。
+     文本/md/json/pdf/音频等查看内容区的拟态内阴影属于“框内内容”，保留原有渐变效果不抹除。 */
+  body[class*="detach-"] .mol-head,
+  body[class*="detach-"] .quick-tools,
+  body[class*="detach-"] .mol-tools,
+  body[class*="detach-"] .mol-canvas,
+  body[class*="detach-"] .zoom-box,
+  body[class*="detach-"] .browser-body,
+  body[class*="detach-"] .term-box{border-radius:0!important;box-shadow:none!important;}
+  body[class*="detach-"] #quickBody{padding:0!important;margin:0!important;overflow:auto!important;}
+  body[class*="detach-"] .pdf-frame{width:100%!important;height:auto!important;flex:1!important;min-height:0!important;margin:0!important;}
+  body[class*="detach-"] .quick-media{max-height:none!important;margin:0!important;}
+  /* 脱离窗只保留一圈边框（无圆角/无阴影）：结构/图片/文本/PDF 走 .mol-win，目录走 #browser。
+     四周留 14px 边距让边框可见，box-sizing:border-box 保证边框不撑出视口。 */
+  body[class*="detach-"] .mol-win{border:0!important;border-radius:0!important;box-shadow:none!important;}
+  /* 脱离页只保留浮窗内的内容：遮罩不留任何外边距，避免浮窗外露出背景边框。
+     不限 :not(.hidden)，因为脱离页 mask 带 hidden 类但仍被强制显示。 */
+  body[class*="detach-"] .mol-mask{padding:0!important;}
+  body.detach-browser #browser{inset:14px!important;left:14px!important;top:14px!important;right:14px!important;bottom:14px!important;width:auto!important;height:auto!important;border:1px solid var(--bg)!important;border-radius:0!important;box-shadow:none!important;}
+  /* 目录脱离页：隐藏浮动占位虚线框(.browser-ph)与拖拽上传行(#dropRow)，只保留浮窗本身的一圈边框 */
+  body.detach-browser .browser-ph,body.detach-browser #dropRow{display:none!important;}
   .gallery{display:grid;gap:16px;margin:6px 0 20px;}
   .gallery.g1{grid-template-columns:80%;justify-content:center;}
   .gallery.g1 .shot img{height:auto;max-height:70vh;}

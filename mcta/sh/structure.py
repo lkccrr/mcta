@@ -380,21 +380,35 @@ def _ase_fixed_flags(atoms):
     found = False
     for constr in (atoms.constraints or []):
         if isinstance(constr, FixAtoms):
-            for i in constr.index:
+            indices = constr.index
+            if not hasattr(indices, "__iter__"):
+                indices = [indices]
+            for i in indices:
+                i = int(i)
                 if 0 <= i < n:
                     f = flags[i] or {"x": False, "y": False, "z": False}
                     f["x"] = f["y"] = f["z"] = True
                     flags[i] = f
                     found = True
         elif isinstance(constr, (FixScaled, FixCartesian)):
-            i = constr.index
-            if 0 <= i < n:
-                f = flags[i] or {"x": False, "y": False, "z": False}
-                for axis, val in zip(("x", "y", "z"), constr.a):
-                    if val:
-                        f[axis] = True
-                flags[i] = f
-                found = True
+            # ASE 3.29 的 FixCartesian/FixScaled：index 是数组（可能含多个
+            # 原子），掩码属性为 .mask（旧版为 .a）。两种形式都要兼容。
+            indices = constr.index
+            if not hasattr(indices, "__iter__"):
+                indices = [indices]
+            mask = getattr(constr, "mask", None)
+            if mask is None:
+                mask = getattr(constr, "a", (True, True, True))
+            axes = [bool(v) for v in mask]
+            for i in indices:
+                i = int(i)
+                if 0 <= i < n:
+                    f = flags[i] or {"x": False, "y": False, "z": False}
+                    for axis, val in zip(("x", "y", "z"), axes):
+                        if val:
+                            f[axis] = True
+                    flags[i] = f
+                    found = True
     return flags if found else None
 
 
@@ -921,23 +935,21 @@ def _apply_ms_display_style(tree):
 
 
 def _finalize_ms_xsd(tree, path):
-    """把 XSD 树写回 Materials Studio 可加载的格式。
+    """把 XSD/XTD 写回简洁的 XML 头：<?xml version="1.0" ?> + <XSD Version="6.0">。
 
-    原生 XSD 头为 `<?xml ...?>` + `<!DOCTYPE XSD []>` + `<XSD Version="24.1" ...>`；
-    ASE 写出的是 Version="6.0" 且无 DOCTYPE，MS 会拒绝加载带约束的文件。
+    不再写 encoding 声明、<!DOCTYPE XSD []> 和 WrittenBy 属性。
     """
     import io
     _apply_ms_display_style(tree)
     root = tree.getroot()
-    if _local(root.tag).lower() == "xsd":
-        root.set("Version", "24.1")
-        root.set("WrittenBy", "Materials Studio 24.1")
+    if _local(root.tag).lower() in ("xsd", "xtd"):
+        root.set("Version", "6.0")
+        root.attrib.pop("WrittenBy", None)
     buf = io.BytesIO()
     tree.write(buf, encoding="utf-8", xml_declaration=False)
     body = buf.getvalue().decode("utf-8")
     with open(path, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write('<?xml version="1.0" encoding="utf-8"?>\n'
-                     '<!DOCTYPE XSD []>\n' + body + "\n")
+        handle.write('<?xml version="1.0" ?>\n' + body + "\n")
 
 
 

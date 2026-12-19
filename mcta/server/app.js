@@ -174,6 +174,15 @@ const I18N = {
   "是否保存当前视图为图片？": "Save the current view as an image?",
   "是否存档修改？": "Save changes to state?",
   "是否存档当前视图？": "Save current view to state?",
+  "结构已修改": "Structure modified",
+  "是否存档当前结构？": "Save current structure?",
+  "脱离页面显示": "Detach to separate window",
+  "返回页面显示": "Return to page",
+  "返回主页面": "Return to main window",
+  "已脱离页面显示": "Detached to separate window",
+  "已返回页面显示": "Returned to page",
+  "当前没有独立窗口": "No detached window",
+  "浏览器阻止了弹出窗口，请允许后重试": "Popup blocked; please allow popups and retry",
   "图片格式": "Image format",
   "分辨率倍数": "Resolution scale",
   "文件名": "File name",
@@ -1597,6 +1606,11 @@ function initBrowserFloat() {
   const br = $("browser");
   const head = br ? br.querySelector(".head") : null;
   if (!br || !head) return;
+  head.addEventListener("contextmenu", function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    showWinTopMenu(head, e.clientX, e.clientY);
+  });
   const tools = br.querySelector(".browser-tools");
   // 浮窗最小高度与侧栏终端一致（窄屏 CSS 变量会变小，取不到时回退 310）。
   function minBrowserHeight() {
@@ -1799,6 +1813,7 @@ function initBrowserFloat() {
   });
 
   head.addEventListener("pointerdown", function (e) {
+    if (e.button !== 0) return;
     if (uiMode !== "float" || minimized || e.target.closest("button,input,a")) return;
     const r = currentRect();
     drag = { dx: e.clientX - r.x, dy: e.clientY - r.y, w: r.w, h: r.h, id: e.pointerId };
@@ -2008,11 +2023,15 @@ function signatureOf(data) {
 }
 
 async function watchDir() {
-  if (state.viewing || document.hidden) return;
+  if (document.hidden) return;
   try {
+    // 打开结构/文件浮窗时也会持续监测目录增删；刷新期间 load() 里的
+    // showBrowser() 会清掉 state.viewing，这里在刷新后恢复，避免正在查看的文件状态丢失。
+    const viewingBefore = state.viewing;
     const data = await api("/api/list?path=" + q(state.cwd));
     if (signatureOf(data) === state.signature) return;
     await load(state.cwd, true);
+    state.viewing = viewingBefore;
   } catch (err) { /* 忽略目录监测错误 */ }
 }
 
@@ -2242,6 +2261,8 @@ function resetQuickToolbar() {
 
 function closeQuick() {
   clearDirty($("quickView"));
+  var qh = $("quickView") && $("quickView").querySelector(".mol-head");
+  if (qh && typeof floatTargetFrom === "function") closeDetachedFloat(floatTargetFrom(qh), true);
   resetModalMax($("quickView"));
   $("quickView").classList.add("hidden");
   $("quickView").classList.remove("image-mode");
@@ -2943,7 +2964,7 @@ async function resolveUnsaved(list) {
     switchMask(mask);
     const info = mask._unsaved || {};
     if (mask.dataset.baseId === "molView") {
-      const answer = await openConfirm("视图已调整", tx("是否存档当前视图？"),
+      const answer = await openConfirm("结构已修改", tx("是否存档当前结构？"),
         { okText: "存档", extraText: "不保存", cancelText: "取消" });
       if (answer === false) return false;
       if (answer === true && !(await molSaveArchive())) return false;
@@ -3042,6 +3063,268 @@ function openMenu(entry, x, y) {
   menu.style.top = Math.max(8, Math.min(y, window.innerHeight - rect.height - 8)) + "px";
 }
 
+function winPopoverSupported(el) {
+  return !!(el && typeof el.showPopover === "function" && typeof el.hidePopover === "function");
+}
+
+function detachedKind() {
+  return new URLSearchParams(location.search).get("detach") || "";
+}
+
+function isDetachedFrame() {
+  return window.top !== window || !!detachedKind();
+}
+
+function isDetachedBrowser() {
+  return detachedKind() === "browser";
+}
+
+function detachKey(kind, path) {
+  return (kind || "") + "::" + (path || "");
+}
+
+var _mctaDetached = {};
+
+function clickFloatAct(root, prefix, act) {
+  const b = root && root.querySelector
+    ? root.querySelector('button[data-' + prefix + '-act="' + act + '"]') : null;
+  if (b) b.click();
+}
+
+function maxLabelFrom(btn) {
+  const restoreIcon = btn && btn.querySelector(".restore-icon");
+  return (restoreIcon && !restoreIcon.classList.contains("hidden"))
+    ? "缩回原始大小" : "放大到整个页面";
+}
+
+function floatTargetFrom(head) {
+  if (!head) return null;
+  const mask = head.closest ? head.closest(".mol-mask") : null;
+  if (mask) {
+    const win = mask.querySelector(".mol-win");
+    const kind = mask.dataset.baseId === "molView" ? "structure" : "file";
+    const path = kind === "structure"
+      ? (MC.sourcePath || state.viewing || "")
+      : (state.viewing || "");
+    return {
+      el: win, hideEl: mask, kind: kind, path: path,
+      min: function () { const b = head.querySelector(".min-btn"); if (b) b.click(); },
+      max: function () { const b = head.querySelector(".max-btn"); if (b) b.click(); },
+      maxLabel: function () { return maxLabelFrom(head.querySelector(".max-btn")); },
+      restore: function () { const b = head.querySelector(".restore-btn"); if (b) b.click(); }
+    };
+  }
+  const wrap = head.closest ? head.closest(".term-wrap") : null;
+  if (wrap) {
+    return {
+      el: wrap, kind: "terminal", path: "",
+      min: function () { clickFloatAct(head, "term", "min"); },
+      max: function () { clickFloatAct(head, "term", "max"); },
+      maxLabel: function () { return maxLabelFrom(head.querySelector('button[data-term-act="max"]')); },
+      restore: function () { clickFloatAct(head, "term", "restore"); }
+    };
+  }
+  const br = head.closest ? head.closest("#browser") : null;
+  if (br) {
+    return {
+      el: br, kind: "browser", path: "",
+      min: function () { clickFloatAct(head, "browser", "min"); },
+      max: function () { clickFloatAct(head, "browser", "max"); },
+      maxLabel: function () { return maxLabelFrom(head.querySelector('button[data-browser-act="max"]')); },
+      restore: function () { clickFloatAct(head, "browser", "restore"); }
+    };
+  }
+  return null;
+}
+
+// 打开独立浏览器窗口；每个浮窗都是同一浏览器里新开的一个普通页面，按 URL 参数只显示对应面板。
+function openDetachedUrl(kind, path, geom) {
+  let qs = "detach=" + encodeURIComponent(kind) +
+           (path ? "&path=" + encodeURIComponent(path) : "") +
+           "&vid=" + Date.now().toString(36);
+  const token = new URLSearchParams(location.search).get("t");
+  if (token) qs += "&t=" + encodeURIComponent(token);
+  const g = geom || {};
+  const areaX = (typeof screen !== "undefined" && screen.availLeft != null) ? screen.availLeft : 0;
+  const areaY = (typeof screen !== "undefined" && screen.availTop != null) ? screen.availTop : 0;
+  const sw = (typeof screen !== "undefined" && screen.availWidth) || 1280;
+  const sh = (typeof screen !== "undefined" && screen.availHeight) || 800;
+  // window.open 的 width/height 指内容区；浏览器还要加窗口边框、标题栏/标签栏，
+  // 部分浏览器（Edge/火狐）即使声明 popup 也仍显示地址栏，chrome 实际高达 ~140px。
+  // 之前只预留 chromeW=24/chromeH=92，浮窗若接近全屏，加上 chrome 后整个窗口
+  // 就会超出屏幕，左右和底端被切掉。这里按最大 chrome 预留并留安全边距。
+  const chromeW = 40, chromeH = 150, edgePad = 12;
+  const maxW = Math.max(420, sw - chromeW - edgePad * 2);
+  const maxH = Math.max(320, sh - chromeH - edgePad * 2);
+  const w = Math.min(Math.max(460, g.w || 900), maxW);
+  const h = Math.min(Math.max(360, g.h || 680), maxH);
+  // left/top 相对屏幕可用区，钳制到「可用区右/下边界 - 窗口外框宽/高」之内。
+  const maxLeft = areaX + Math.max(0, sw - w - chromeW);
+  const maxTop = areaY + Math.max(0, sh - h - chromeH);
+  let left = Math.min(Math.max(areaX + edgePad, (g.left != null ? g.left : areaX + 100)), maxLeft);
+  let top = Math.min(Math.max(areaY + edgePad, (g.top != null ? g.top : areaY + 80)), maxTop);
+  // popup/location=no 让脱离窗不显示地址栏与标签栏，避免顶部那条浏览器黑线；
+  // 不支持的浏览器会退化为普通小窗，功能不受影响。
+  const popup = window.open(location.pathname + "?" + qs, "_blank",
+    "popup=yes,location=no,toolbar=no,menubar=no,status=no," +
+    "width=" + Math.round(w) + ",height=" + Math.round(h) +
+    ",left=" + Math.round(left) + ",top=" + Math.round(top));
+  if (!popup) { toast(tx("浏览器阻止了弹出窗口，请允许后重试"), true); return null; }
+  popup.focus();
+  return popup;
+}
+
+var _detachViewWindows = {};
+
+// 目录面板脱离后，点开的结构/图片/文本在独立窗口显示；已有同类窗口就复用，避免整页重载。
+function openDetachedEntry(kind, path) {
+  const rec = _detachViewWindows[kind];
+  if (rec && rec.win && !rec.win.closed) {
+    try {
+      rec.win.postMessage({ type: "mcta-detach-open", kind: kind, path: path }, location.origin);
+      rec.win.focus();
+      return;
+    } catch (e) { /* 无法通信则新建 */ }
+  }
+  const popup = openDetachedUrl(kind, path);
+  if (!popup) return;
+  _detachViewWindows[kind] = { win: popup };
+  try {
+    popup.addEventListener("beforeunload", function () { delete _detachViewWindows[kind]; });
+  } catch (e) { /* 忽略 */ }
+  toast(tx("已脱离页面显示"));
+}
+
+window.addEventListener("message", function (e) {
+  if (e.origin !== location.origin) return;
+  const d = e.data;
+  if (!d || d.type !== "mcta-detach-open" || !d.path) return;
+  if (d.kind === "structure" && typeof openStructure === "function") openStructure(d.path);
+  else if (d.kind === "file" && typeof openFile === "function") openFile(d.path, false);
+});
+
+function openDetachedFloat(t) {
+  if (!t || !t.el) return;
+  const key = detachKey(t.kind, t.path);
+  const old = _mctaDetached[key];
+  if (old && old.win && !old.win.closed) { old.win.focus(); return; }
+  const r = t.el.getBoundingClientRect ? t.el.getBoundingClientRect() : null;
+  const geom = {
+    w: Math.max(460, Math.round((r && r.width) || 760)),
+    h: Math.max(360, Math.round((r && r.height) || 540)),
+    left: Math.max(0, Math.round((r && r.left) || 80)),
+    top: Math.max(0, Math.round((r && r.top) || 80))
+  };
+  const popup = openDetachedUrl(t.kind, t.path, geom);
+  if (!popup) return;
+  const rec = { win: popup, target: t };
+  _mctaDetached[key] = rec;
+  const hideEl = t.hideEl || t.el;
+  hideEl.classList.add("detached-hidden");
+  const restore = function () {
+    if (rec._restored) return;
+    rec._restored = true;
+    if (_mctaDetached[key] === rec) delete _mctaDetached[key];
+    clearInterval(rec.poll);
+    // 终端、目录（文件页面）脱离窗关闭后仍还原到主页面显示。
+    if (t.kind === "terminal" || t.kind === "browser") {
+      hideEl.classList.remove("detached-hidden");
+      return;
+    }
+    // 结构、文件（文本/图片/PDF/md/json 等）脱离窗关闭后直接关闭，不再显示回主页面。
+    // 上面已删除 _mctaDetached[key]，故 close 函数内的 closeDetachedFloat 找不到 rec
+    // 会直接返回，不会反向触发本函数，避免递归。
+    if (t.kind === "structure") {
+      if (typeof closeStructure === "function") closeStructure();
+    } else if (t.kind === "file") {
+      if (typeof closeQuick === "function") closeQuick();
+    }
+  };
+  rec.restore = restore;
+  try { popup.addEventListener("beforeunload", restore); } catch (e) { /* 忽略 */ }
+  rec.poll = setInterval(function () {
+    if (!popup || popup.closed) { clearInterval(rec.poll); restore(); }
+  }, 600);
+  toast(tx("已脱离页面显示"));
+}
+
+function closeDetachedFloat(t, silent) {
+  if (!t) return;
+  const key = detachKey(t.kind, t.path);
+  const rec = _mctaDetached[key];
+  if (!rec) { if (!silent) toast(tx("当前没有独立窗口"), true); return; }
+  try { rec.win.close(); } catch (e) { /* 忽略 */ }
+  clearInterval(rec.poll);
+  rec.restore();
+  toast(tx("已返回页面显示"));
+}
+
+function returnToMainWindow() {
+  try { window.top.close(); } catch (e) { location.href = location.pathname; }
+}
+
+function hideWinTopMenu() {
+  const menu = $("winTopMenu");
+  if (!menu || menu.classList.contains("hidden")) return;
+  if (winPopoverSupported(menu) && menu.matches(":popover-open")) {
+    try { menu.hidePopover(); } catch (e) { /* 忽略 */ }
+  }
+  menu.classList.add("hidden");
+}
+
+// 右键下拉框使用 Popover API 定位到鼠标旁；独立窗口才真正脱离浏览器范围。
+function showWinTopMenu(head, x, y) {
+  const menu = $("winTopMenu");
+  const t = floatTargetFrom(head);
+  if (!menu || !t) return;
+  hideWinTopMenu();
+  const items = [];
+  if (isDetachedFrame()) {
+    items.push([tx("返回主页面"), returnToMainWindow]);
+  } else {
+    items.push([tx("最小化"), t.min]);
+    items.push([tx(typeof t.maxLabel === "function" ? t.maxLabel() : "放大到整个页面"), t.max]);
+    items.push([tx("还原"), t.restore]);
+    items.push([tx("脱离页面显示"), function () { openDetachedFloat(t); }]);
+  }
+  menu.innerHTML = "";
+  items.forEach(function (item) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = item[0];
+    btn.onclick = function () { hideWinTopMenu(); item[1](); };
+    menu.appendChild(btn);
+  });
+  menu.style.left = "0px";
+  menu.style.top = "0px";
+  menu.classList.remove("hidden");
+  if (winPopoverSupported(menu)) {
+    if (!menu.hasAttribute("popover")) menu.setAttribute("popover", "manual");
+    try { menu.showPopover(); } catch (e) { /* 忽略 */ }
+  }
+  const rect = menu.getBoundingClientRect();
+  const mw = rect.width || 160;
+  const mh = rect.height || 160;
+  const pad = 6;
+  let px = x + 4;
+  let py = y + 4;
+  // 紧贴右键位置；空间不足时向鼠标上方/左侧翻转，再夹取在视口内。
+  if (px + mw + pad > window.innerWidth) px = x - mw - 4;
+  if (py + mh + pad > window.innerHeight) py = y - mh - 4;
+  px = Math.max(pad, Math.min(px, Math.max(pad, window.innerWidth - mw - pad)));
+  py = Math.max(pad, Math.min(py, Math.max(pad, window.innerHeight - mh - pad)));
+  menu.style.left = Math.round(px) + "px";
+  menu.style.top = Math.round(py) + "px";
+}
+
+document.addEventListener("pointerdown", function (e) {
+  const menu = $("winTopMenu");
+  if (!menu || menu.classList.contains("hidden")) return;
+  if (e.target && e.target.closest && e.target.closest("#winTopMenu")) return;
+  hideWinTopMenu();
+}, true);
+window.addEventListener("blur", hideWinTopMenu);
+
 function defaultAction(entry, anchor) {
   if (entry.dir) { load(entry.path); return; }
   if (entry.kind === "structure") { openStructure(entry.path, anchor); return; }
@@ -3110,6 +3393,10 @@ function bindEntry(el, entry) {
 }
 
 async function openFile(path, fromClick, anchor) {
+  if (typeof isDetachedBrowser === "function" && isDetachedBrowser()) {
+    openDetachedEntry("file", path);
+    return;
+  }
   try {
     const data = await api("/api/file?path=" + q(path));
     if (["text", "largeText", "image", "pdf", "media"].indexOf(data.kind) >= 0) {
@@ -3295,6 +3582,75 @@ function legacyCopyText(text) {
   return ok;
 }
 
+function termCellSize() {
+  // 用 xterm 自己测得的单元格尺寸，避免硬编码字符宽高导致右侧/底端留下空隙。
+  if (state.term && state.term._core && state.term._core._renderService) {
+    const d = state.term._core._renderService.dimensions;
+    if (d && d.css && d.css.cell && d.css.cell.width > 0 && d.css.cell.height > 0) {
+      return {w: d.css.cell.width, h: d.css.cell.height};
+    }
+  }
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  ctx.font = '13px ui-monospace, Consolas, "Courier New", monospace';
+  return {w: ctx.measureText("M").width || 8.2, h: 15.6};
+}
+
+function termPadding(box) {
+  const cs = window.getComputedStyle(box);
+  return {
+    x: (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0),
+    y: (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)
+  };
+}
+
+function termViewport() {
+  if (!state.term || !state.term.element) return null;
+  return state.term.element.querySelector(".xterm-viewport");
+}
+
+function termScrollbarWidth() {
+  const vp = termViewport();
+  if (vp && vp.offsetWidth > vp.clientWidth) return vp.offsetWidth - vp.clientWidth;
+  // 首次渲染还没有 viewport 时按 16px 滚动条兜底（与 app.css 一致）。
+  return 16;
+}
+
+function termSize() {
+  const box = $("termBox");
+  const pad = termPadding(box);
+  const cell = termCellSize();
+  // 视口占满内容区，滚动条在右边缘；列数按「去掉滚动条后的可用宽度」算，
+  // 否则字符会压到滚动条下面导致它无法拖动。
+  const sb = termScrollbarWidth();
+  const cols = Math.max(20, Math.floor((box.clientWidth - pad.x - sb) / cell.w));
+  const rows = Math.max(10, Math.floor((box.clientHeight - pad.y) / cell.h));
+  return {cols: cols, rows: rows, cell: cell, sb: sb};
+}
+
+// 视口贴右边缘，只把字符网格在可用区域内居中：左右留白相等，
+// 右边距是「字符到滚动条」而不是「字符到浮窗边缘」。
+function centerTermGrid(size) {
+  if (!state.term || !state.term.element) return;
+  const box = $("termBox");
+  const pad = termPadding(box);
+  const el = state.term.element;
+  el.style.marginLeft = "0";
+  el.style.marginTop = "0";
+  el.style.width = "100%";
+  el.style.height = "100%";
+  const screen = el.querySelector(".xterm-screen");
+  if (!screen) return;
+  const cell = size.cell || termCellSize();
+  const sb = size.sb != null ? size.sb : termScrollbarWidth();
+  const availW = Math.max(0, box.clientWidth - pad.x - sb);
+  const availH = Math.max(0, box.clientHeight - pad.y);
+  const mx = Math.max(0, (availW - size.cols * cell.w) / 2);
+  const my = Math.max(0, (availH - size.rows * cell.h) / 2);
+  screen.style.marginLeft = mx + "px";
+  screen.style.marginTop = my + "px";
+}
+
 function fitTerm() {
   if (!state.term) return;
   const next = termSize();
@@ -3406,6 +3762,11 @@ function startTerminal() {
   if (!wrap) return;
   const head = wrap.querySelector(".term-head");
   const tools = wrap.querySelector(".term-tools");
+  head.addEventListener("contextmenu", function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    showWinTopMenu(head, e.clientX, e.clientY);
+  });
   const handles = wrap.querySelectorAll(".resize-handle");
   const dockParent = wrap.parentNode;
   const dockNext = wrap.nextSibling;
@@ -3629,6 +3990,7 @@ function startTerminal() {
 
   if (head) {
     head.addEventListener("pointerdown", function (e) {
+      if (e.button !== 0) return; // 右键交给 contextmenu；停靠态移动 DOM 会让菜单失效
       if (e.target.closest("button") || minimized) return;
       if (uiMode !== "float") floatAt(uiState.w ? uiState : defaultRect());
       const r = currentRect();
@@ -4067,6 +4429,13 @@ function initModalFloating(mask) {
   if (!head || !win) return;
   ensureHandle(mask);
 
+  // 浮窗顶端右键：最小化 / 最大化 / 还原 / 脱离 / 返回。
+  head.addEventListener("contextmenu", function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    showWinTopMenu(head, e.clientX, e.clientY);
+  });
+
   // 顶端按钮整组所占宽度：浮窗最窄只能到按钮宽度。
   // 文件名/大小/时间与顶端按钮始终排在同一行，宽度不够时由文件名部分用省略号截断，
   // 按钮组不被压缩、不折行。
@@ -4090,6 +4459,7 @@ function initModalFloating(mask) {
     // 拖动标题栏
     let drag = null;
     head.addEventListener("pointerdown", function (e) {
+      if (e.button !== 0) return;
       if (mask.classList.contains("maxed") || win.classList.contains("win-min")) return;
       if (e.target.closest("button")) return;
       const rect = win.classList.contains("free")
@@ -4367,17 +4737,53 @@ window.addEventListener("resize", function () {
   });
 })();
 
-(async function init() {
+async function runInit() {
   try {
     const info = await api("/api/info");
     applyInfo(info);
-    await load("");
-    startTerminal();
-    state.watchTimer = setInterval(watchDir, 2000);
+    const params = new URLSearchParams(location.search);
+    const detachKind = params.get("detach") || "";
+    const detachPath = params.get("path") || "";
+    document.body.className = document.body.className
+      .replace(/\bdetach-(structure|file|terminal|browser)\b/g, "").trim();
+    if (["structure", "file", "terminal", "browser"].indexOf(detachKind) >= 0) {
+      document.body.classList.add("detach-" + detachKind);
+      const titles = { structure: "结构", file: "文件", terminal: "终端", browser: "目录" };
+      document.title = (titles[detachKind] || "") + " · McTa";
+    }
+    if (detachKind !== "structure" && detachKind !== "file") {
+      await load((detachKind === "browser" && detachPath) ? detachPath : "");
+      startTerminal();
+      state.watchTimer = setInterval(watchDir, 2000);
+    }
+    if (detachKind === "structure" && detachPath && typeof openStructure === "function") {
+      await openStructure(detachPath);
+    } else if (detachKind === "file" && detachPath) {
+      await openFile(detachPath, false);
+    } else if (detachKind === "terminal") {
+      const tb = document.querySelector('button[data-term-act="max"]');
+      if (tb) tb.click();
+    } else if (detachKind === "browser") {
+      const bb = document.querySelector('button[data-browser-act="max"]');
+      if (bb) bb.click();
+    }
   } catch (err) {
     toast(err.message, true);
   }
-})();
+}
+
+// 关键：app.js 与 viewer.js 是两个同步脚本，app.js 在前。init 若在 app.js 执行时
+// 立即启动，其 await 续体可能在 viewer.js 尚未加载时就调用定义在 viewer.js 的函数
+// （syncCwd/termSize 等），导致偶发 "xxx is not defined" 并中断整个初始化 → 连接不上。
+// DOMContentLoaded 时两个同步脚本都已执行完，所有函数就绪，再启动即可根除该竞态。
+function startInitWhenReady() {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", runInit, { once: true });
+  } else {
+    runInit();
+  }
+}
+startInitWhenReady();
 
 /* ---------- MIT License：打字机浮层 ---------- */
 (function initLicense() {
