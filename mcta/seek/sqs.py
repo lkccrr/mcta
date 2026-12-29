@@ -697,7 +697,7 @@ def _hull_structure_paths(args) -> list:
         if path_col is None:
             raise ValueError(
                 f"{src.name} 里没有结构路径列（Structure_Path / CIF_Path / ...），"
-                "请改用 --struct-dir 指向结构目录")
+                "请改用 --input-dir 指向结构目录")
         found = []
         for row in reader:
             val = (row.get(path_col) or "").strip()

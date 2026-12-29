@@ -238,7 +238,7 @@ def _curl_download(filename: str, part: Path, timeout: int,
             "-C", "-", "--connect-timeout", "15",
             "--speed-limit", "1024", "--speed-time", "30",
             "--max-time", str(timeout),
-            "-A", "mcta-model-fetch/0.1.12",
+            "-A", "mcta-model-fetch/0.1.13",
             "-o", str(part), url,
         ]
         _msg(f"[mcta-model] curl 直连下载 {filename}（第 {attempt}/{CURL_ATTEMPTS} 次"
@@ -270,7 +270,7 @@ def _urllib_download(filename: str, part: Path, timeout: int,
         return False
     for attempt in range(1, CURL_ATTEMPTS + 1):
         have = part.stat().st_size if part.is_file() else 0
-        headers = {"User-Agent": "mcta-model-fetch/0.1.12"}
+        headers = {"User-Agent": "mcta-model-fetch/0.1.13"}
         if have:
             headers["Range"] = f"bytes={have}-"
         req = urllib.request.Request(url, headers=headers)
@@ -375,7 +375,7 @@ def _probe_official(filename: str) -> float:
     cmd = [
         curl, "-fL", "-4", "--http1.1", "-sS",
         "-r", f"0-{PROBE_BYTES - 1}", "--connect-timeout", "5",
-        "--max-time", str(timeout), "-A", "mcta-model-fetch/0.1.12",
+        "--max-time", str(timeout), "-A", "mcta-model-fetch/0.1.13",
         "-o", os.devnull, "-w", "%{speed_download}", url,
     ]
     try:

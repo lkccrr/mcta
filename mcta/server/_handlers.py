@@ -1278,19 +1278,6 @@ def _make_handler():
             remote = _CONF.get("remote_fs")
             if remote is None:
                 return False
-            channel = _CONF.get("remote_render")
-            if not remote.render_channel_ready(channel):
-                # 负缓存到期后按需重试，避免服务启动失败后永远不再尝试。
-                channel = remote.start_render_channel()
-                _CONF["remote_render"] = channel
-            if channel is None or not getattr(channel, "ready", False):
-                reason = getattr(remote, "_render_error", "") or "channel-unavailable"
-                remote_log("remote_render", host=remote.display,
-                           result="fallback", reason="channel-unavailable", detail=reason)
-                if "负缓存" not in reason:
-                    print("[remote] 远端渲染通道不可用（%s），回退到本地解析" % reason,
-                          file=sys.stderr, flush=True)
-                return False
             remote_path = remote.remote_for(rel)
             try:
                 info = remote.stat_remote(remote_path)
@@ -1300,6 +1287,9 @@ def _make_handler():
                 remote_log("remote_render", host=remote.display, file=remote_path,
                            result="fallback", reason="stat-failed", detail=str(exc)[:120])
                 return False
+            if size == 0:
+                self._error("结构文件为空（0 字节），请等待计算完成或检查文件内容", 400)
+                return True
             if not stat.S_ISREG(getattr(info, "st_mode", 0)) or size < REMOTE_RENDER_MIN_BYTES:
                 return False
             if not _is_render_structure(remote_path):
@@ -1311,6 +1301,22 @@ def _make_handler():
                 self._error("%s文件过大（上限 %d MB）" % (
                     label, size_limit // 1024 // 1024), 413)
                 return True
+            # 仅当文件确实需要远端渲染时才建立/复用独立 SSH 隧道：
+            # 小文件走本地 SFTP 缓存 + ASE 解析更快，避免每次打开都多等一次隧道启动。
+            channel = _CONF.get("remote_render")
+            if not remote.render_channel_ready(channel) and not remote.render_probe_disabled():
+                # 仅首次检查成功的会话允许在隧道断开后重建；
+                # 首次检查失败则本次会话不再尝试建立渲染连接。
+                channel = remote.start_render_channel()
+                _CONF["remote_render"] = channel
+            if channel is None or not getattr(channel, "ready", False):
+                reason = getattr(remote, "_render_error", "") or "channel-unavailable"
+                remote_log("remote_render", host=remote.display,
+                           result="fallback", reason="channel-unavailable", detail=reason)
+                if "负缓存" not in reason:
+                    print("[remote] 远端渲染通道不可用（%s），回退到本地解析" % reason,
+                          file=sys.stderr, flush=True)
+                return False
 
             host = remote.spec["display"]
             cached = _render_cache_load(
@@ -1462,6 +1468,9 @@ def _make_handler():
                     rinfo = None
                 if rinfo is not None and stat.S_ISREG(getattr(rinfo, "st_mode", 0)):
                     rsize = int(getattr(rinfo, "st_size", 0) or 0)
+                    if rsize == 0:
+                        self._error("结构文件为空（0 字节），请等待计算完成或检查文件内容", 400)
+                        return
                     density = _is_vasp_density(Path(remote_path))
                     limit = MAX_DENSITY_BYTES if density else MAX_STRUCT_BYTES
                     if rsize > limit:
@@ -1487,6 +1496,9 @@ def _make_handler():
                 return
             except OSError as exc:
                 self._error("无法读取文件：%s" % exc, 500)
+                return
+            if size == 0:
+                self._error("结构文件为空（0 字节），请等待计算完成或检查文件内容", 400)
                 return
             density = _is_vasp_density(target)
             size_limit = MAX_DENSITY_BYTES if density else MAX_STRUCT_BYTES

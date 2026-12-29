@@ -757,7 +757,7 @@ def plot_phase_diagram(csv_path, mp_data=None, output=None):
     """从形成能 CSV 绘制凸包相图（二元/三元/四元），返回输出路径。
 
     csv_path 需含 ``Chemical_Formula`` 与 ``formation_energy_per_atom`` 两列。
-    mp_data 可选，给定时叠加 MP 稳定相参考。可编程调用，供 mt.sqs --hull 复用。
+    mp_data 可选，给定时叠加 MP 稳定相参考。可编程调用，供 mt.sqs hull 复用。
     """
     if not os.path.isfile(csv_path):
         raise FileNotFoundError(f"{csv_path} not found")

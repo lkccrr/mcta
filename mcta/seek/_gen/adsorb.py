@@ -1,4 +1,4 @@
-"""表面切面与吸附结构构建模块（供 mt.sqs --adsorb 及 mt.seek 引用）。
+"""表面切面与吸附结构构建模块（供 mt.sqs adsorb 及 mt.seek 引用）。
 
 职责：
   1. 从块体结构按 Miller 指数切出表面 slab（pymatgen SlabGenerator）；

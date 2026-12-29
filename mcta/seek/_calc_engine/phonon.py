@@ -452,7 +452,7 @@ def main(argv=None):
                 band_path=custom_band_path,
                 auto_path=auto_path,
                 band_color=args.band_color,
-                calculator=args.calculator
+                calculator=args.calc
             )
             
             print(f"  Has imaginary phonon: {has_imag}")

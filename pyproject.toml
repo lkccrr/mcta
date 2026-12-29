@@ -48,8 +48,7 @@ seek = [
     "openai>=1.30",
     "sqsgenerator>=0.5",  # mt.sqs 的 SQS 优化引擎；0.5.6 起覆盖 Windows/Linux/macOS 主流平台
 ]
-# mt.sqs 与 scikit-learn 清单分析（--skl）不是独立 extra：它们都是 mt.seek 的子功能
-# （mcta/seek/sqs.py、mcta/seek/ml.py），共用 seek 的全部依赖，
+# mt.sqs 与清单分析（mt.seek ml）不是独立 extra：它们共享 seek extra 的依赖，
 # 统一通过 mcta[seek] 安装。
 # mt.mc 蒙特卡洛（Ising）模拟，计算内核用 numba 加速
 mc = ["numba>=0.54.0"]

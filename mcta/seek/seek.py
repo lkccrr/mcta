@@ -5,9 +5,9 @@ Command-line entry point installed as `mt.seek`.
 
 Two subcommands:
     mt.seek run  — Materials Project search, curation and analysis (original mt.seek options)
-    mt.seek ml   — random-forest analysis of exported manifests (moved from --ml-analysis)
+    mt.seek ml   — random-forest analysis of exported manifests
 
-structures.db management is now provided by `mt.tools db`.
+structures.db management is provided by `mt.tools db`.
 
 After `pip install .`:
     mt.seek run --offline
@@ -283,7 +283,7 @@ def build_run_parser() -> argparse.ArgumentParser:
 
 
 def build_ml_parser() -> argparse.ArgumentParser:
-    """`mt.seek ml`：对已导出清单做随机森林分析（原 --ml-analysis）。"""
+    """`mt.seek ml`：对已导出清单做随机森林分析。"""
     ap = argparse.ArgumentParser(
         prog="mt.seek ml",
         add_help=False,

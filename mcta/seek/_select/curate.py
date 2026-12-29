@@ -65,7 +65,7 @@ def load_dataset() -> list:
     # 策展包 / SQS 包 / 吸附包本身不算数据源：
     #   curated-* 否则批次归属会被自己的产物覆盖；
     #   sqs-* 是用户自定义晶胞扩出来的超胞，混进来会让同一结构被重复计数；
-    #   adsorption.* 是 mt.sqs --adsorb 的切面/吸附产物：不是 MP 检索结构，
+    #   adsorption.* 是 mt.sqs adsorb 的切面/吸附产物：不是 MP 检索结构，
     #   ehull/gap 缺失、slab 还会被误判成 2D，混进来会让 -d/-w/-r/-D 统计失真。
     source = [m for m in manifests
               if not m.parent.name.startswith(("curated-", "sqs-"))

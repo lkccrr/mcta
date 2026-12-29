@@ -12,9 +12,8 @@ Installed entry point `mt.tools`::
     mt.tools analyze -m -i ./cifs --template crystal.cif
     mt.tools cal -e -i POSCAR
 
-All pre/post-processing commands live under ``mcta/seek/_tools/``; ``mt.seek`` /
-``mt.sqs`` / ``mt.srss`` no longer expose them, and ``structures.db`` management
-has moved from ``mt.seek db`` to ``mt.tools db``.
+All pre/post-processing commands live under ``mcta/seek/_tools/``; ``structures.db``
+management is provided by ``mt.tools db``.
 """
 from __future__ import annotations
 

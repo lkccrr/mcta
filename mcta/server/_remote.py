@@ -46,7 +46,7 @@ SFTP_BROWSE_TIMEOUT = float(os.environ.get("MT_REMOTE_SFTP_TIMEOUT", "15") or 15
 
 SSH_SPEC_ENV = "MCTA_SERVER_SSH_SPEC"
 SSH_ROOT_ENV = "MCTA_SERVER_SSH_ROOT"
-# -i/--ident 指定的私钥路径；后台子进程通过环境变量继承，密钥内容不进入环境。
+# -i/--identity 指定的私钥路径；后台子进程通过环境变量继承，密钥内容不进入环境。
 SSH_KEY_ENV = "MCTA_SERVER_SSH_KEY"
 # -D/--socks 的端口对（远端:本地）；后台子进程通过环境变量继承。
 SOCKS_PORTS_ENV = "MCTA_SERVER_SOCKS_PORTS"
@@ -797,6 +797,10 @@ class RemoteFS:
         self._terminals = weakref.WeakSet()
         # 第五通道（3D 渲染）状态：None=未探测，False=不可用，tuple=(命令, 版本)。
         self._remote_server = None
+        # 首次连接是否成功建立过 SSH 渲染隧道：
+        # None=尚未首次检查，True=首次成功（断开后允许重建），
+        # False=首次失败（本次会话不再尝试建立渲染连接）。
+        self._render_probe_passed = None
         self._render_channel = None
         self._remote_home = ""
         self._exec_channel = None
@@ -951,7 +955,7 @@ class RemoteFS:
             return self._exec_channel.exec(command, timeout=timeout)
 
     def set_root(self, path, strict=False):
-        """把 -d 解释为远程路径；无效时回退到 SSH 默认目录。"""
+        """把 --home 解释为远程路径；无效时回退到 SSH 默认目录。"""
         if not path:
             return False
         try:
@@ -1077,10 +1081,18 @@ done
         return self._remote_server
 
     def start_render_channel(self, socket_path=None):
-        """按需建立隧道；失败后做负缓存，避免每次渲染请求都重试 30 秒。"""
+        """首次检查隧道可用性；只有首次成功才允许断开后重建。
+
+        首次检查失败即永久禁用本次会话的远端渲染，不再重试；
+        首次成功后隧道断开则走短负缓存限流，避免频繁重建。
+        """
+        if self._render_probe_passed is False:
+            self._render_error = ("首次连接未能建立 SSH 渲染隧道，本次会话已禁用远端渲染")
+            return None
         if socket_path:
             self._render_socket = socket_path
         socket_path = self._render_socket or DEFAULT_UNIX_SOCKET
+        started = time.monotonic()
         if self._closing:
             self._render_error = "远程连接正在关闭"
             return None
@@ -1091,7 +1103,8 @@ done
             self._render_channel.close()
             self._render_channel = None
         now = time.monotonic()
-        if self._render_fail_at and now - self._render_fail_at < REMOTE_RENDER_RETRY_SECONDS:
+        if (self._render_probe_passed is True and self._render_fail_at
+                and now - self._render_fail_at < REMOTE_RENDER_RETRY_SECONDS):
             if "负缓存" not in self._render_error:
                 self._render_error = ((self._render_error or "远端渲染通道暂不可用")
                                       + "（负缓存）")
@@ -1101,7 +1114,14 @@ done
         info = self.detect_remote_server()
         if not info:
             self._render_error = self._render_error or "远端未找到 mt.server"
-            self._render_fail_at = now
+            if self._render_probe_passed is None:
+                self._render_probe_passed = False
+                self._render_fail_at = 0.0
+                remote_log("remote_render", host=self.display, result="probe-failed",
+                           detail=str(self._render_error)[:120],
+                           elapsed_ms=int((time.monotonic() - started) * 1000))
+            else:
+                self._render_fail_at = now
             return None
         cmd, _version = info
         channel = RemoteRenderChannel(self.spec, socket_path,
@@ -1112,10 +1132,26 @@ done
             self._render_error = ""
             self._render_fail_at = 0.0
             self._render_channel = channel
+            if self._render_probe_passed is None:
+                self._render_probe_passed = True
+                remote_log("remote_render", host=self.display, result="probe-ok",
+                           elapsed_ms=int((time.monotonic() - started) * 1000))
             return channel
         self._render_error = getattr(channel, "error", "") or "SSH 隧道建立失败"
-        self._render_fail_at = time.monotonic()
+        if self._render_probe_passed is None:
+            # 首次检查失败：本次会话永久禁用远端渲染，不再尝试重建。
+            self._render_probe_passed = False
+            self._render_fail_at = 0.0
+            remote_log("remote_render", host=self.display, result="probe-failed",
+                       detail=str(self._render_error)[:120],
+                       elapsed_ms=int((time.monotonic() - started) * 1000))
+        else:
+            self._render_fail_at = time.monotonic()
         return None
+
+    def render_probe_disabled(self):
+        """首次检查未通过，本次会话不再尝试建立 SSH 渲染隧道。"""
+        return self._render_probe_passed is False
 
     def render_channel_ready(self, channel=None):
         """渲染通道是否可用：除了就绪标志，还要确认 ssh 进程仍存活。"""
@@ -1131,7 +1167,7 @@ done
                    result="request-failure", detail=str(reason)[:120])
 
     def mark_render_failure(self, reason=""):
-        """远端渲染通道级失败时关闭通道并进入负缓存，定期再试。"""
+        """首次成功后隧道级失败：关闭通道并进入短负缓存，到期尝试重建。"""
         self._render_fail_at = time.monotonic()
         self._render_error = reason or self._render_error or "远端渲染请求失败"
         channel = self._render_channel
@@ -1575,10 +1611,10 @@ class RemoteRenderChannel:
                  % (shlex.quote(directory), shlex.quote(directory)))
         # 渲染通道同样启用 token：远端 mt.server 自动生成随机 token 并打印到
         # stdout（本地 0600 日志，见 start/_read_token），本地探测与渲染请求都
-        # 必须带 token。不再用 --no-token -d /，避免本机任意进程借隧道无鉴权
-        # 访问远端全部 API（含终端）。-d 收紧为浏览运行目录，与 remote_for 的
+        # 必须带 token。不再用 --no-token --home /，避免本机任意进程借隧道无鉴权
+        # 访问远端全部 API（含终端）。--home 收紧为浏览运行目录，与 remote_for 的
         # 沙箱边界一致。
-        run = ("%s -c -u %s -f -Y -d %s"
+        run = ("%s -c -u %s -f -Y --home %s"
                % (server, shlex.quote(sock), shlex.quote(self.directory)))
         # 远端 mt.server 不读 stdin；SSH 会话断开时不会自己感知。用一层
         # wrapper 监控 stdin，会话一断就 kill 子进程，避免占用默认 socket，
@@ -1684,6 +1720,14 @@ class RemoteRenderChannel:
         for _ in range(50):  # 最多 10 秒，每 0.2 秒探测一次
             if self.proc.poll() is not None:
                 break
+            if self._log_path:
+                try:
+                    tail = Path(self._log_path).read_text(
+                        encoding="utf-8", errors="ignore")[-2048:]
+                    if "mt.server: error:" in tail or "unrecognized arguments" in tail:
+                        break
+                except OSError:
+                    pass
             if not self.token:
                 self.token = self._read_token()
             if not self.token:
@@ -1711,9 +1755,22 @@ class RemoteRenderChannel:
                     except Exception:
                         logger.debug("忽略异常：RemoteRenderChannel.start", exc_info=True)
             time.sleep(0.2)
+        detail = ""
+        if self._log_path:
+            try:
+                for line in Path(self._log_path).read_text(
+                        encoding="utf-8", errors="ignore").splitlines():
+                    if "mt.server: error:" in line or "unrecognized arguments" in line:
+                        detail = line.strip()[-160:]
+                        break
+            except OSError:
+                pass
         self.error = "SSH 隧道就绪超时（远端 mt.server 未起来或认证失败）"
+        if detail:
+            self.error += "：" + detail
         remote_log("remote_tunnel", host=self.spec["display"], result="timeout",
-                   port=self.port, elapsed_ms=int((time.monotonic() - started) * 1000))
+                   port=self.port, elapsed_ms=int((time.monotonic() - started) * 1000),
+                   detail=detail)
         self.close()
         return False
 
@@ -2016,12 +2073,12 @@ class RemoteForwardChannel:
         if self.mode == "tcp":
             target = "127.0.0.1:%d" % self.remote_port
             extra = " --no-token" if self.no_token else ""
-            run = ("%s -p %d -L 127.0.0.1 -f -Y%s -d %s"
+            run = ("%s -p %d -L 127.0.0.1 -f -Y%s --home %s"
                    % (server, self.remote_port, extra, shlex.quote(self.directory)))
         else:
             sock = self.remote_socket
             extra = " --no-token" if self.no_token else ""
-            run = ("%s -c -u %s -f -Y%s -d %s"
+            run = ("%s -c -u %s -f -Y%s --home %s"
                    % (server, shlex.quote(sock), extra, shlex.quote(self.directory)))
             target = sock
         # 远端用薄壳包一层并 trap 退出信号：即使本地被强杀、sshd 只发 SIGHUP，

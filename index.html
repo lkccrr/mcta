@@ -987,7 +987,7 @@ mt.server -S</pre>
         <li><code>-p/--port</code> 监听端口，默认 <code>9068</code>。</li>
         <li><code>-c/--socket</code> 启用 Unix socket 提供 HTTP（不监听 TCP），与 <code>-p</code>互斥；配合 <code>-R</code> 时表示启用 Unix socket 转发，把远端网页服务转回本地端口。</li>
         <li><code>-u/--unix-path [PATH]</code> 指定 Unix socket 路径或文件名，本机、转发与远端渲染共用，默认 <code>~/.config/mcta/sock/mcta.sock</code>；只写文件名放到 <code>~/.config/mcta/sock</code>，路径不存在或不可用时回退到该目录，只有路径和文件名都正确才使用指定值；Windows 上忽略文件名前的路径，只取文件名放进该目录。Windows 上 CPython 不提供 socket.AF_UNIX：本机 -c 优先使用 Winsock 原生 AF_UNIX，不可用时回退到仅本机可见的回环通道；socket 名仍用 -u 指定，-S -u 与 -l/--list-status 用法不变。</li>
-        <li><code>--home</code> 本地模式指定运行目录（页面起点），默认当前目录；远程模式指定服务器上的目录，路径无效则使用 SSH 默认目录。</li>
+        <li><code>-d/--home</code> 本地模式指定运行目录（页面起点），默认当前目录；远程模式指定服务器上的目录，路径无效则使用 SSH 默认目录。</li>
         <li><code>-R/--ssh SPEC</code> 通过 SSH/SFTP 浏览远程服务器，支持 <code>u@h:22</code>、<code>u@h 22</code>、<code>u h 22</code>、<code>h 22</code>、<code>h</code>；用户名默认本机用户、端口默认 22。SSH 端口写在 <code>-R</code>里，<code>-p</code> 仍是网页端口。启动前先进行非交互探测，优先本地私钥；没有可用密钥或密钥认证失败时直接提示输入密码，不再询问 y/N，自动转前台、<code>getpass</code> 不回显，90 秒未输入超时或按 Ctrl+Z 结束进程，密码不写命令行/环境变量/日志（只在服务内存中保留用于自动重连）。运行时自动补回 <code>diffie-hellman-group14-sha1</code>、<code>diffie-hellman-group1-sha1</code>、<code>ssh-rsa</code>，paramiko 3/5 均可连接老服务器，无需降级；连接断开会自动重建 SSH/SFTP 与终端 shell。</li>
         <li><code>-i/--identity KEY</code> 配合 <code>-R</code> 指定 SSH 私钥文件，默认使用 ssh-agent 与 <code>~/.ssh</code> 下的默认密钥；密钥认证失败时改为终端输入密码。</li>
         <li><code>-Y/--yes</code> 跳过 <code>-L</code>、<code>-N</code> 等不安全启动选项的交互确认。</li>
@@ -2261,7 +2261,7 @@ mt.server -S</pre>
   -v, -V, --version     显示版本号（各子命令同样支持）`;
 
     /* 兜底值与当前 mcta/__init__.py 一致；file:// 打开或 fetch 失败时 -v 仍显示正确版本 */
-    let VERSION = 'McTa (Meta Crystal Toolkit & Analysis) 0.1.12';
+    let VERSION = 'McTa (Meta Crystal Toolkit & Analysis) 0.1.13';
 
     /* 版本号以 mcta/__init__.py 为准；站点与包同根目录时可直接读取 */
     fetch('mcta/__init__.py').then(function (r) {
@@ -3344,9 +3344,8 @@ mt.mc -S POSCAR -A Fe -D 3.0 -i random                     # -i works in structu
 mt.mc -c xy-square -x 64 -y 64 -p 1 -t 5 20 0.5 --seed 42      # XY square: sweep T and vortices for BKT
 mt.mc -c xy-triangular -x 64 -y 64 -p 1 -t 5 30 0.5 --seed 42  # same for triangular / honeycomb / kagome / diced
 mt.mc --replot-log xy-square_XY_32_32.log -T 10           # replot log + 10 K vortex arrow map`,
-  server: `usage: mt.server [-h] [-v] [-p PORT] [-c] [-u [FILE]] [-f] [-o [FILE]] [--home PATH]
-                 [-R u@h [ ...]] [-i KEY] [-P [N]] [-D [ [ ...]]] [-N] [-L HOST] [-Y] [-l] [-S]
-                 [--all] [--no-hup]
+  server: `usage: mt.server [-h] [-v] [-p PORT] [-c] [-u [FILE]] [-f] [-o [FILE]] [-d PATH] [-R u@h [ ...]]
+                 [-i KEY] [-P [N]] [-D [ [ ...]]] [-N] [-L HOST] [-Y] [-l] [-S] [--all] [--no-hup]
 
 Local file server: browse directories, edit text, view images, and provide an SSH-grade terminal.
 
@@ -3364,7 +3363,7 @@ Local service:
   -f, --foreground        run in foreground (serve in the current terminal instead of detaching)
   -o, --log-file [FILE]   log file (disabled by default); with -f interactive prompts stay on the
                           terminal while startup/errors go to the log
-  --home PATH             working directory in local mode (default current directory); server
+  -d, --home PATH         working directory in local mode (default current directory); server
                           directory in remote mode
 
 Remote access and forwarding:
@@ -4533,9 +4532,8 @@ mt.mc -S POSCAR -A Fe -D 3.0 -i random                     # -i works in structu
 mt.mc -c xy-square -x 64 -y 64 -p 1 -t 5 20 0.5 --seed 42      # XY square: sweep T and vortices for BKT
 mt.mc -c xy-triangular -x 64 -y 64 -p 1 -t 5 30 0.5 --seed 42  # same for triangular / honeycomb / kagome / diced
 mt.mc --replot-log xy-square_XY_32_32.log -T 10           # replot log + 10 K vortex arrow map`,
-  server: `usage: mt.server [-h] [-v] [-p PORT] [-c] [-u [FILE]] [-f] [-o [FILE]] [--home PATH]
-                 [-R u@h [ ...]] [-i KEY] [-P [N]] [-D [ [ ...]]] [-N] [-L HOST] [-Y] [-l] [-S]
-                 [--all] [--no-hup]
+  server: `usage: mt.server [-h] [-v] [-p PORT] [-c] [-u [FILE]] [-f] [-o [FILE]] [-d PATH] [-R u@h [ ...]]
+                 [-i KEY] [-P [N]] [-D [ [ ...]]] [-N] [-L HOST] [-Y] [-l] [-S] [--all] [--no-hup]
 
 Local file server: browse directories, edit text, view images, and provide an SSH-grade terminal.
 
@@ -4553,7 +4551,7 @@ Local service:
   -f, --foreground        run in foreground (serve in the current terminal instead of detaching)
   -o, --log-file [FILE]   log file (disabled by default); with -f interactive prompts stay on the
                           terminal while startup/errors go to the log
-  --home PATH             working directory in local mode (default current directory); server
+  -d, --home PATH         working directory in local mode (default current directory); server
                           directory in remote mode
 
 Remote access and forwarding:
@@ -4668,7 +4666,7 @@ not a path. (Scripts use Unix tools such as sed/awk/bc; Linux/WSL is recommended
       '/home/demo/mcta/pyproject.toml': ['[build-system]', 'requires = ["setuptools>=77", "wheel"]', '', '[project]', 'name = "mcta"', 'requires-python = ">=3.9"', 'dynamic = ["version"]'],
       '/home/demo/mcta/mcta/seek/seek.py': ['"""', 'Anubhav Jain; Shyue Ping Ong; Geoffroy Hautier; Wei Chen; William Davidson Richards; Stephen Dacek; Shreyas Cholia; Dan Gunter; David Skinner; Gerbrand Ceder; Kristin A. Persson; Commentary: The Materials Project: A materials genome approach to accelerating materials innovation. APL materials 1 011002 (2013) https://doi.org/10.1063/1.4812323', '', 'Command-line entry point installed as `mt.seek`.', '', 'from mcta import version_string', '...'],
       '/home/demo/mcta/mcta/seek/tools.py': ['"""', 'Jiexi Song, Aixian She, Changpeng Song, Diwei Shi, Fengyuan Xuan, Chongde Cao; GEWUM: General exploration workflow for the utopia of materials: A unified platform for automated structure generation, selection, and validation. Computational Materials Science 275 (2026): 115049. https://doi.org/10.1016/j.commatsci.2026.115049', '', 'mt.tools: structure pre/post-processing utilities (outside SRSS computation).', '', 'from __future__ import annotations', 'import argparse, logging, sys', 'from ._tools.db_cli import build_db_parser', '...'],
-      '/home/demo/mcta/mcta/__init__.py': ['"""McTa —— Meta Crystal Toolkit & Analysis"""', '', '__version__ = "0.1.12"', '', 'import glob, os, platform, shutil', 'from pathlib import Path', 'TOOLS = (...)', 'GROUPS = (...)', 'OVERVIEW_TEXT = ...', 'HELP_TEXT = ...'],
+      '/home/demo/mcta/mcta/__init__.py': ['"""McTa —— Meta Crystal Toolkit & Analysis"""', '', '__version__ = "0.1.13"', '', 'import glob, os, platform, shutil', 'from pathlib import Path', 'TOOLS = (...)', 'GROUPS = (...)', 'OVERVIEW_TEXT = ...', 'HELP_TEXT = ...'],
       '/home/demo/mcta/mcta/_structure_convert.py': ['"""Shared structure-file utilities: format detection, atom reading/writing,', 'VASP coordinate restoration, fixed-atom constraints and server filename constants."""', '', 'from ase.io import read, write', 'FORMAT_ALIAS = {...}', 'def _resolve_format(path): ...', 'def _lammps_data_style(path): ...', 'def _read_atoms(path): ...', 'def convert_structure(src_path, out_path, fixed_flags=None, *, atoms=None): ...'],
       '/home/demo/mcta/mcta/server/_cli.py': ['"""mt.server：CLI、进程管理与服务入口"""', '', 'from mcta import version_string', 'from ._handlers import _Server, _make_handler', 'from ._structure import ( ... )', 'from ._terminal import ( ... )'],
       '/home/demo/mcta/mcta/server/_handlers.py': ['"""HTTP 路由、文件服务、结构编辑与终端 API"""', '', 'from ._page import PAGE', '', 'class _Server(BaseHTTPRequestHandler):', '    def do_GET(self): ...'],

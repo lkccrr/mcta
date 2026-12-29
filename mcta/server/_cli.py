@@ -35,7 +35,7 @@
 直接进入密码输入并自动转为前台运行（getpass 不回显，90 秒未输入超时或按 Ctrl+Z
 自动结束进程；密码不写命令行/环境变量/日志）。-R 支持
 user@host:22、user@host 22、user host 22、host 22、host 等写法，用户名默认本机用户，端口默认 22。
-此时 -d 表示服务器上的目录，路径无效则使用 SSH 默认目录；目录列表、上传和下载来自
+此时 -d/--home 表示服务器上的目录，路径无效则使用 SSH 默认目录；目录列表、上传和下载来自
 独立的 SSH/SFTP 连接，终端使用另一条 SSH 连接，大文件传输不会阻塞 shell。
 文件正文下载到本机 ~/.cache/mcta 缓存目录后交给文本查看/ase/3Dmol，按服务器固定目录名、退出不删除、下次复用；拖入本地文件或目录即可上传到当前路径。
 运行时自动补回 paramiko 5 移除的旧版算法
@@ -512,7 +512,7 @@ def _guard_startup(port, allow_orphan=False):
         if not allow_orphan:
             # 启动者已退出且未显式要求常驻：拒绝变成无法跟随终端结束的孤儿。
             cleanup_own()
-            print("ERROR: 未检测到可监视的启动终端；如需常驻请显式使用 -f/--no-hup"
+            print("ERROR: 未检测到可监视的启动终端；如需常驻请显式使用 --no-hup"
                   "（仍可通过 mt.server -S -p %d 停止）。" % port, file=sys.stderr)
             raise SystemExit(2)
         return  # 显式常驻：PID 记录与 SIGTERM 清理可供 -S 使用
@@ -766,8 +766,8 @@ def _serve(host, port, token, socket_path=None):
         _CONF["remote_render"] = channel
         if channel is None:
             reason = getattr(remote, "_render_error", "") or ""
-            msg = ("[remote] 3D 渲染远端通道未就绪（%s），使用本地解析" % reason
-                   if reason else "[remote] 3D 渲染远端通道未就绪，使用本地解析")
+            msg = ("[remote] 首次连接未能建立 3D 渲染远端通道（%s），本次会话不再重试，使用本地解析" % reason
+                   if reason else "[remote] 首次连接未能建立 3D 渲染远端通道，本次会话不再重试，使用本地解析")
             print(msg, file=sys.stderr, flush=True)
     if remote is not None:
         socks = _CONF.get("socks_share")
@@ -1427,7 +1427,7 @@ def main(argv=None):
                         help="run in foreground (serve in the current terminal instead of detaching)")
     g_local.add_argument('-o', '--log-file', nargs="?", const="", default=None, metavar="FILE",
                         help="log file (disabled by default); with -f interactive prompts stay on the terminal while startup/errors go to the log")
-    g_local.add_argument("--home", default=None, metavar="PATH",
+    g_local.add_argument("-d", "--home", default=None, metavar="PATH",
                         help="working directory in local mode (default current directory); server directory in remote mode")
     g_remote.add_argument("-R", "--ssh", nargs="+", default=None,
                         metavar=("u@h", ""),
@@ -1557,7 +1557,7 @@ def main(argv=None):
     no_token = args.no_token or os.environ.get(NO_TOKEN_ENV) == "1"
     if not args.ssh and use_socket and port_explicit:
         if args.stop:
-            print("ERROR: -S 不能同时指定 -p 与 -c/--unix-path；"
+            print("ERROR: -S 不能同时指定 -p 与 -u/--unix-path；"
                   "请分别使用 -S -p <端口> 或 -S -c。", file=sys.stderr)
             return 2
         print("ERROR: 本地模式下 --socket/--unix-path 与 -p 互斥。", file=sys.stderr)

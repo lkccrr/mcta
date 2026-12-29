@@ -45,7 +45,7 @@ def _phase_out_path(cfg: dict, workdir: Path) -> Path:
     """相图输出路径。
 
     未指定 ``--phase-out`` 时默认写到 ``<workdir>/phase_diagram.png``；
-    显式给出的相对路径与 ``mt.sqs --hull`` 一致，锚定工作根
+    显式给出的相对路径与 ``mt.sqs hull`` 一致，锚定工作根
     （``--home`` / ``MT_SEEK_HOME`` / 当前目录），而不是包目录。
     """
     out = cfg.get("phase_out")

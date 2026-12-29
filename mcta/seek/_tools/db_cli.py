@@ -1,4 +1,4 @@
-"""`mt.tools db` argument parser (stdlib-only; moved from mt.seek db).
+"""`mt.tools db` argument parser (stdlib-only).
 
 The resulting namespace is consumed by ``mcta.seek._db.admin.run(args)``.
 """

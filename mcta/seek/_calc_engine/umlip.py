@@ -1,6 +1,6 @@
 """统一 uMLIP 计算器工厂（mattersim / dpa3）。
 
-`mt.sqs --hull --calc ...`、`mt.srss --model ...` 与结构弛豫共用这里的入口。
+`mt.sqs hull --calc ...`、`mt.srss --model ...` 与结构弛豫共用这里的入口。
 依赖全部惰性导入：只装 mattersim 时 dpa3 分支不会报错，反之亦然。
 
 MatterSim 权重缺失时按需从 GitHub 获取；DPA 系列（DPA3/DPA4）通过

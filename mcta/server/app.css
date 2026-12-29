@@ -536,7 +536,9 @@
      选中态由下方 .active 规则覆盖为白图标蓝底。 */
   #molTools button.tool-icon{color:#2c3648;}
   #molTools>.mol-dd{height:26px;}
-  #molTools .mol-loading{height:26px;}
+  /* 加载提示与取消按钮放在底部工具栏最右侧（浮窗右下角），不挤压左侧工具按钮 */
+  #molTools .mol-loading{height:26px;order:100;margin-left:auto;}
+  #molTools #molCancelLoad{order:101;}
   #molTools .mol-tag{height:26px;line-height:26px;}
   #molTools button:hover{color:var(--accent);box-shadow:4px 4px 10px var(--sd),-4px -4px 10px var(--sl);}
   #molTools button:active{box-shadow:inset 2px 2px 5px var(--sd),inset -2px -2px 5px var(--sl);}
